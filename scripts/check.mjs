@@ -1,0 +1,200 @@
+// Crystal Vale check: syntax, headless harness, frame PNG.
+// Usage: node scripts/check.mjs [--shot]
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { deflateSync } from 'node:zlib';
+import vm from 'node:vm';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const html = readFileSync(join(root, 'index.html'), 'utf8');
+const m = html.match(/<script>([\s\S]*)<\/script>/);
+if (!m) { console.error('FAIL no script block'); process.exit(1); }
+const src = m[1];
+
+let pass = 0, fail = 0;
+function ok(cond, name) {
+  if (cond) { pass++; console.log('ok -', name); }
+  else { fail++; console.log('FAIL -', name); }
+}
+
+// 1. syntax
+writeFileSync('/tmp/crystal-vale-game.js', src);
+try { execFileSync('node', ['--check', '/tmp/crystal-vale-game.js']); ok(true, 'node --check'); }
+catch (e) { ok(false, 'node --check: ' + e.stderr); }
+ok(!/https?:\/\//.test(html.replace(/<!--[\s\S]*?-->/g, '')), 'no external URLs');
+ok(html.includes('<title>Crystal Vale</title>'), 'title present');
+ok(!html.includes('\u2014'), 'no em dashes');
+ok(/maximum-scale=1/.test(html) && /user-scalable=no/.test(html) &&
+   /viewport-fit=cover/.test(html), 'viewport zoom lock present');
+ok(/touch-action:none/.test(html) && /overscroll-behavior:none/.test(html),
+   'touch-action + overscroll lock present');
+ok(html.includes('gesturestart') && html.includes('gesturechange') &&
+   html.includes('gestureend') && html.includes('dblclick') &&
+   html.includes('lastTouchEnd'), 'gesture/dblclick/double-tap handlers present');
+
+// 2. headless boot with stubbed DOM
+function makeEl() {
+  return {
+    style: {}, classList: { add() {}, remove() {} },
+    addEventListener() {}, getContext() { return ctxStub; },
+    requestPointerLock() {},
+  };
+}
+const ctxStub = {
+  createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; },
+  putImageData() {},
+};
+const els = { game: makeEl(), stick: makeEl(), nub: makeEl(), btnFire: makeEl(), btnJump: makeEl() };
+const sandbox = {
+  console, Math, JSON, setTimeout, clearTimeout,
+  window: null, document: null,
+  requestAnimationFrame() {},
+};
+sandbox.window = sandbox;
+sandbox.document = {
+  getElementById: (id) => els[id] || makeEl(),
+  body: makeEl(), addEventListener() {}, exitPointerLock() {},
+  pointerLockElement: null,
+};
+sandbox.addEventListener = () => {};
+sandbox.innerWidth = 800; sandbox.innerHeight = 450;
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox, { filename: 'index.html<script>' });
+const CV = sandbox.CrystalVale;
+ok(!!CV, 'boots and exposes CrystalVale');
+ok(CV.state().mode === 'menu', 'starts in menu');
+ok(CV.state().trees >= 100, 'trees >= 100 (' + CV.state().trees + ')');
+ok(CV.crystals.length === 7, '7 crystals');
+ok(CV.enemies.length === 8, '8 enemies');
+
+function frameStats() {
+  const seen = new Set();
+  let nonSky = 0;
+  for (let i = 0; i < CV.buf32.length; i++) {
+    seen.add(CV.buf32[i]);
+    if (i > CV.W * 100) nonSky++;
+  }
+  return { colours: seen.size, pixels: CV.buf32.length };
+}
+CV.render();
+let st = frameStats();
+ok(st.colours >= 10, 'menu frame varied colours (' + st.colours + ')');
+
+CV.start();
+ok(CV.state().mode === 'playing', 'start enters playing');
+for (let i = 0; i < 30; i++) { CV.update(1 / 60); }
+CV.render();
+st = frameStats();
+ok(st.colours >= 12, 'game frame varied colours (' + st.colours + ')');
+
+// movement
+const before = CV.state();
+CV.keys['w'] = true;
+for (let i = 0; i < 60; i++) CV.update(1 / 60);
+CV.keys['w'] = false;
+const after = CV.state();
+const moved = Math.hypot(after.x - before.x, after.z - before.z);
+ok(moved > 3, 'W moves player (' + moved.toFixed(1) + ' units)');
+
+// yaw snap: 128 steps
+CV.setYaw(0.123456);
+const step = Math.PI * 2 / 128;
+ok(Math.abs(CV.state().yaw / step - Math.round(CV.state().yaw / step)) < 1e-9, 'yaw snapped to 128 steps');
+CV.setYaw(0.35);
+
+// fire + ammo + reload
+CV.update(0.2);
+const ammo0 = CV.state().ammo;
+CV.fire();
+ok(CV.state().ammo === ammo0 - 1, 'fire drops ammo');
+CV.G.ammo = 0; CV.update(0.2); CV.fire(); // triggers reload
+for (let i = 0; i < 70; i++) CV.update(1 / 60);
+ok(CV.state().ammo === 12, 'auto reload refills mag');
+
+// enemy kill: teleport in front of an enemy, aim, shoot 3x
+const e = CV.enemies[0];
+CV.teleport(e.x, e.z + 8);
+CV.setYaw(Math.atan2(e.x - CV.player.x, -(e.z - CV.player.z)));
+for (let s = 0; s < 3; s++) { CV.update(0.2); CV.fire(); }
+ok(!e.alive && CV.state().kills >= 1, '3 hits kill sentinel, kill counted');
+
+// crystal collect + win
+for (const c of CV.crystals) {
+  if (c.taken) continue;
+  CV.teleport(c.x, c.z);
+  CV.update(1 / 60);
+}
+ok(CV.state().got === 7, 'all crystals collectable');
+ok(CV.state().mode === 'won', 'win state at 7 crystals');
+
+// restart + death
+CV.start();
+ok(CV.state().mode === 'playing' && CV.state().got === 0, 'restart resets run');
+CV.G.health = 5;
+const e2 = CV.enemies[0];
+CV.teleport(e2.x + 1.5, e2.z);
+for (let i = 0; i < 200 && CV.state().mode === 'playing'; i++) CV.update(1 / 60);
+ok(CV.state().mode === 'dead', 'enemy melee can kill player');
+
+// render timing (node, indicative only)
+CV.start();
+CV.keys['w'] = true;
+const t0 = Date.now();
+for (let i = 0; i < 60; i++) { CV.update(1 / 60); CV.render(); }
+const ms = (Date.now() - t0) / 60;
+console.log('info - update+render ' + ms.toFixed(2) + ' ms/frame in node (VM CPU throttled; iPhone unverified)');
+ok(ms < 400, 'render loop completes in node');
+
+// 3. screenshot PNG (gameplay view from spawn, a few steps in)
+CV.start();
+CV.keys['w'] = true;
+for (let i = 0; i < 18; i++) CV.update(1 / 60);
+CV.keys['w'] = false;
+CV.render();
+const SCALE = 3, PW = CV.W * SCALE, PH = CV.H * SCALE;
+const raw = Buffer.alloc(PH * (1 + PW * 3));
+let o = 0;
+for (let y = 0; y < PH; y++) {
+  raw[o++] = 0;
+  const sy = (y / SCALE) | 0;
+  for (let x = 0; x < PW; x++) {
+    const sx = (x / SCALE) | 0;
+    const v = CV.buf32[sy * CV.W + sx];
+    raw[o++] = v & 255; raw[o++] = (v >> 8) & 255; raw[o++] = (v >> 16) & 255;
+  }
+}
+function crc32(buf) {
+  let table = crc32.t;
+  if (!table) {
+    table = crc32.t = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = table[(c ^ buf[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+const ihdr = Buffer.alloc(13);
+ihdr.writeUInt32BE(PW, 0); ihdr.writeUInt32BE(PH, 4);
+ihdr[8] = 8; ihdr[9] = 2;
+const png = Buffer.concat([
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+]);
+mkdirSync(join(root, 'screenshots'), { recursive: true });
+writeFileSync(join(root, 'screenshots', 'frame.png'), png);
+console.log('info - wrote screenshots/frame.png', png.length, 'bytes');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -5,25 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Crystal Vale</title>
 <style>
-  html,body{margin:0;padding:0;background:#191423;height:100%;overflow:hidden;
+  html,body{margin:0;padding:0;background:#0a0608;height:100%;overflow:hidden;
     position:fixed;inset:0;width:100%;touch-action:none;overscroll-behavior:none;
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     font-family:ui-monospace,Menlo,Consolas,monospace}
-  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#191423;
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0a0608;
     touch-action:none;overscroll-behavior:none}
   canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;
-    image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;background:#35608f}
+    image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;background:#341818}
   .tbtn{position:fixed;z-index:5;display:none;align-items:center;justify-content:center;
-    width:76px;height:76px;border-radius:50%;border:3px solid rgba(242,212,146,.75);
-    background:rgba(25,20,35,.38);color:#f2d492;font:700 14px ui-monospace,Menlo,monospace;
+    width:76px;height:76px;border-radius:50%;border:3px solid rgba(255,120,40,.8);
+    background:rgba(10,6,8,.45);color:#ffb060;font:700 14px ui-monospace,Menlo,monospace;
     touch-action:none;-webkit-tap-highlight-color:transparent}
-  .tbtn.on{background:rgba(255,176,32,.45)}
+  .tbtn.on{background:rgba(198,24,28,.55)}
   #btnFire{right:18px;bottom:96px}
   #btnJump{right:104px;bottom:22px;width:64px;height:64px}
   #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;border-radius:50%;
-    border:3px solid rgba(242,212,146,.5);background:rgba(25,20,35,.25);touch-action:none;pointer-events:none}
+    border:3px solid rgba(255,120,40,.55);background:rgba(10,6,8,.3);touch-action:none;pointer-events:none}
   #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;
-    background:rgba(242,212,146,.55)}
+    background:rgba(255,140,50,.6)}
   body.touch .tbtn{display:flex}
   body.touch #stick{display:block;opacity:0}
 </style>
@@ -41,10 +41,11 @@
    occlusion for billboards. No WebGL, no assets, hand-coded sprites. */
 var W=320,H=180,FOCAL=210,HORIZON=82,MAP=256,WATER=1.15;
 var YAW_STEPS=128,YAW_STEP=Math.PI*2/YAW_STEPS;
-var PAL=[[25,20,35],[15,94,110],[35,163,154],[242,212,146],[217,169,96],
- [39,92,51],[63,143,58],[116,198,83],[185,189,92],[84,66,58],
- [144,112,90],[75,64,102],[53,96,143],[217,138,95],[246,201,123],[255,176,32]];
-var DARK=[0,1,1,4,9,5,5,6,6,9,9,11,11,10,13,13];
+/* hell palette: black, blood, lava, bone, scorched earth, smoke, ember */
+var PAL=[[10,6,8],[198,24,28],[232,84,12],[232,214,178],[150,108,72],
+ [46,36,34],[88,66,56],[138,108,84],[168,72,32],[66,38,28],
+ [112,76,58],[24,14,20],[52,24,24],[176,52,22],[242,138,52],[255,196,48]];
+var DARK=[0,9,13,4,9,0,5,6,9,0,9,0,11,12,13,14];
 var canvas=document.getElementById('game');
 var ctx=canvas.getContext('2d');
 var img=ctx.createImageData(W,H);
@@ -115,12 +116,12 @@ function buildWorld(){
     var slope=Math.abs(heightMap[i+ (x<MAP-1?1:0)]-hh)+Math.abs(heightMap[i+(z<MAP-1?MAP:0)]-hh);
     var n=fbm(x*0.11+71,z*0.11);
     var c;
-    if(hh<WATER)c=n>0.55?2:1;
+    if(hh<WATER)c=n>0.62?9:2; /* lava flow, dark crust patches */
     else if(slope>0.8&&hh<WATER+2.2)c=n>0.45?9:5;
-    else if(hh<WATER+0.95)c=n>0.6?3:4;
+    else if(hh<WATER+0.95)c=n>0.78?13:(n>0.45?8:4); /* scorched bank, glowing cracks */
     else if(hh>15)c=n>0.5?11:10;
     else if(hh>11.5||slope>1.25)c=n>0.55?10:9;
-    else if(n>0.72)c=8;
+    else if(n>0.74)c=8;
     else if(hh<3.2)c=n>0.5?7:6;
     else c=n>0.62?7:(n>0.34?6:5);
     colorMap[i]=c;
@@ -152,7 +153,7 @@ function buildWorld(){
   crystals=CRYSTAL_SPOTS.map(function(s){return {x:s.x,z:s.z,y:heightAt(s.x,s.z),taken:false};});
   enemies=[];
   CRYSTAL_SPOTS.forEach(function(s,k){
-    if(k===0)return; /* first crystal is a free signpost */
+    if(k===0)return; /* first shard is a free signpost */
     enemies.push(makeEnemy(s.x+(k%2?6:-6),s.z+5));
   });
   enemies.push(makeEnemy(bankPoint(150,10).x,150));
@@ -162,98 +163,105 @@ function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
   flash:0,cool:0,phase:rng()*6.28};}
 
 /* ---------- hand-coded pixel sprites ---------- */
-var CHARCOL={k:0,w:1,W:2,s:3,S:4,g:5,G:6,l:7,y:8,r:9,R:10,p:11,b:12,o:13,h:14,a:15};
-var TREE_SPR=[
-".....gggg.....",
-"...ggGGGGgg...",
-"..gGGllllGGg..",
-".gGllGGGGllGg.",
-".GGaGGGGGGaGG.",
-"gGGGGllllGGGGg",
-"gGlGGGGGGGGlGg",
-".GGGGaGGaGGGG.",
-".gGGllllllGGg.",
-"..ggGGGGGGgg..",
-"...gGgGGgGg...",
-".....rrrr.....",
-".....rRrr.....",
-".....rrrr.....",
-"....rrrrrr....",
-"....rr..rr...."];
-var CRYSTAL_SPR=[
-"....aa....",
-"...ass a..".replace(' ','a'),
-"...asaa...",
-"..asaaaa..",
-"..aaaaaa..",
-".asaaaaaa.",
-".aaaaaaaa.",
-"..aaaaaa..",
-"..aaaaaa..",
-"...aaaa...",
-"...aaaa...",
-"....aa...."];
-var SENT_A=[
-"...pppppp...",
-"..pRRRRRRp..",
-"..RkkRRkkR..",
-"..RaaRRaaR..",
-"..RRRRRRRR..",
-"...RkkkkR...",
-"..pppppppp..",
-".pRRpaapRRp.",
-".RRRppppRRR.",
-".RR.RRRR.RR.",
-".kk.RaaR.kk.",
-"....RRRR....",
-"...pp..pp...",
-"...RR..RR...",
-"...RR..RR...",
+var CHARCOL={k:0,d:1,L:2,s:3,S:4,c:5,C:6,A:7,e:8,r:9,R:10,p:11,m:12,o:13,h:14,a:15};
+var TREE_SPR=[ /* dead twisted tree, ember accents */
+"k....kk....k",
+".k...kk...k.",
+"..k..kk..k..",
+"...k.kk.k...",
+"....kkkk....",
+"..k..kk..k..",
+"...kkkkkk...",
+".....kk.....",
+".k...kk...k.",
+"..k..kke....",
+"...kkkk.....",
+".....kk.....",
+"....rkk.....",
+"....kk......",
+"...kkk......",
+"..kk.kk.....",
+".kk...kk....",
+"kk.....kk..."];
+var CRYSTAL_SPR=[ /* blood shard */
+".....k....",
+"....kdk...",
+"....kddk..",
+"...kdodk..",
+"...kdddk..",
+"..kdhoddk.",
+"..kdddddk.",
+".kddodddk.",
+".kdddddk..",
+"..kddddk..",
+"..kdddk...",
+"...kdk....",
+"...kk....."];
+var SENT_A=[ /* horned hell brute, stride A */
+"ss........ss",
+".ss......ss.",
+"..s.kkkk.s..",
+"...kddddk...",
+"...da..ad...",
+"...dddddd...",
+"....dsds....",
+".kkkddddkkk.",
+"koookaoooook",
+"koo.kook.ook",
+"ss..kook..ss",
+"....oooo....",
+"...kk..kk...",
+"...oo..oo...",
+"...oo..oo...",
 "..kkk..kkk.."];
-var SENT_B=[
-"...pppppp...",
-"..pRRRRRRp..",
-"..RkkRRkkR..",
-"..RaaRRaaR..",
-"..RRRRRRRR..",
-"...RkkkkR...",
-"..pppppppp..",
-".pRRpaapRRp.",
-".RRRppppRRR.",
-".RR.RRRR.RR.",
-".kk.RaaR.kk.",
-"....RRRR....",
-"....pppp....",
-"...RR..RR...",
-"..RR....RR..",
+var SENT_B=[ /* horned hell brute, stride B */
+"ss........ss",
+".ss......ss.",
+"..s.kkkk.s..",
+"...kddddk...",
+"...da..ad...",
+"...dddddd...",
+"....dsds....",
+".kkkddddkkk.",
+"koookaoooook",
+"koo.kook.ook",
+"ss..kook..ss",
+"....oooo....",
+"....kkkk....",
+"...oo..oo...",
+"..oo....oo..",
 ".kkk....kkk."];
-var GUN_SPR=[
-"............kk............",
-"............kRk...........",
-"...........kRRk...........",
-"...........kRRk...........",
-"..........kkRRkk..........",
-".........kRRRRRRk.........",
-"........kRaaaaaRk.........",
-".......kRRRRRRRRRk........",
-"......kRRkRRRRkRRk........",
-".....kSSk.kRRk.kSSk.......",
-".....kSSk..kRk..kSSk......",
-"......kk...kRk...kk.......",
-"..........kRRRk...........",
-".........kRRRRRk..........",
-".........kRkkkRk..........",
-"..........kkkkk..........."];
+var GUN_SPR=[ /* long barrel, pump grip, flared stock, glowing core */
+".........kCk.........",
+".........kak.........",
+".........kCk.........",
+".........kCk.........",
+".........kCk.........",
+".........kCk.........",
+"........kCaCk........",
+"........kCCCk........",
+".......kCCaCCk.......",
+".......kkCaCkk.......",
+"....kCCkCCkCCkCCk....",
+"....kCCkCCCCCkCCk....",
+"......kCCCaCCCk......",
+"......kCkCaCkCk......",
+".....kCCCCkCCCCk.....",
+"....kCCCCCCCCCCCk....",
+"...kCCCCCCCCCCCCCk...",
+"..kCCCCCCCCCCCCCCCk..",
+".kCCCCCCCCCCCCCCCCCk.",
+"kCCCCCCCCCCCCCCCCCCCk"];
 var FLASH_SPR=[
-".....a......",
-"....asa.....",
-"..a.as a.a..".replace(/ /g,'.'),
-"...asssa....",
-".aasSSsaa...",
-"...asssa....",
-"..a.as a.a..".replace(/ /g,'.'),
-"....asa.....",
-".....a......"];
+"......a.......",
+"..a...h...a...",
+"...a..a..a....",
+"....ahsha.....",
+".aaahssshaaa..",
+"....ahsha.....",
+"...a..a..a....",
+"..a...h...a...",
+"......a......."];
 /* ---------- 3x5 font ---------- */
 var FONT={
 A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",
@@ -312,7 +320,7 @@ var firing=false,jumpHeld=false;
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
-  player.yawRaw=-0.42;player.yaw=snappedYaw(); /* face river + first crystal */
+  player.yawRaw=-0.42;player.yaw=snappedYaw(); /* face lava + first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.toast='';G.toastT=0;
   crystals.forEach(function(c){c.taken=false;});
@@ -321,7 +329,7 @@ function resetRun(){
 }
 function startGame(){
   resetRun();G.mode='playing';initAudio();
-  showToast('FIND 7 AMBER CRYSTALS');
+  showToast('FIND 7 BLOOD SHARDS');
 }
 function showToast(s){G.toast=s;G.toastT=2.6;}
 
@@ -347,17 +355,17 @@ function beep(f0,f1,dur,type,vol){
   }catch(e){}
 }
 function sfx(name){
-  if(name==='shoot')beep(720,90,0.12,'square',0.07);
-  else if(name==='hit')beep(980,660,0.07,'square',0.05);
-  else if(name==='kill'){beep(520,130,0.22,'sawtooth',0.06);}
-  else if(name==='pickup'){beep(880,880,0.08,'square',0.05);
-    setTimeout(function(){beep(1320,1320,0.12,'square',0.05);},70);}
-  else if(name==='hurt')beep(180,70,0.18,'sawtooth',0.08);
-  else if(name==='reload')beep(300,520,0.1,'square',0.04);
-  else if(name==='jump')beep(320,560,0.1,'sine',0.04);
-  else if(name==='win'){[660,880,1100,1320].forEach(function(f,i){
-    setTimeout(function(){beep(f,f,0.16,'square',0.05);},i*120);});}
-  else if(name==='lose')beep(320,55,0.6,'sawtooth',0.07);
+  if(name==='shoot')beep(220,40,0.16,'sawtooth',0.09);
+  else if(name==='hit')beep(420,180,0.08,'square',0.06);
+  else if(name==='kill'){beep(160,38,0.3,'sawtooth',0.08);}
+  else if(name==='pickup'){beep(392,392,0.1,'square',0.06);
+    setTimeout(function(){beep(587,587,0.14,'square',0.06);},80);}
+  else if(name==='hurt')beep(110,45,0.2,'sawtooth',0.09);
+  else if(name==='reload')beep(140,90,0.12,'square',0.05);
+  else if(name==='jump')beep(140,90,0.1,'sine',0.04);
+  else if(name==='win'){[196,262,392,523].forEach(function(f,i){
+    setTimeout(function(){beep(f,f,0.2,'sawtooth',0.05);},i*140);});}
+  else if(name==='lose')beep(160,30,0.7,'sawtooth',0.08);
 }
 
 /* ---------- combat helpers ---------- */
@@ -406,12 +414,12 @@ function fire(){
   if(best){
     best.hp--;best.flash=0.12;G.hitmark=0.18;
     var by=heightAt(best.x,best.z)+1.3;
-    spawnParticles(best.x,by,best.z,15,8,4);
+    spawnParticles(best.x,by,best.z,1,8,4);
     if(best.hp<=0){
       best.alive=false;G.kills++;sfx('kill');
-      spawnParticles(best.x,by,best.z,10,20,6);
-      spawnParticles(best.x,by,best.z,15,10,5);
-      showToast('SENTINEL DOWN');
+      spawnParticles(best.x,by,best.z,13,20,6);
+      spawnParticles(best.x,by,best.z,1,10,5);
+      showToast('BRUTE DOWN');
     }else sfx('hit');
   }else{
     /* terrain impact puff along the shot line */
@@ -419,7 +427,7 @@ function fire(){
     for(var d=2;d<70;d+=1.2){
       var px=player.x+fx*d,pz=player.z+fz*d;
       if(heightAt(px,pz)>=eyeY-0.1){
-        spawnParticles(px,heightAt(px,pz)+0.3,pz,3,5,2.5);break;
+        spawnParticles(px,heightAt(px,pz)+0.3,pz,8,5,2.5);break;
       }
     }
   }
@@ -503,11 +511,12 @@ function update(dt){
     if(dx*dx+dz*dz<2.9){
       c.taken=true;G.got++;sfx('pickup');
       G.health=Math.min(100,G.health+15);
-      spawnParticles(c.x,c.y+1.2,c.z,15,18,4);
+      spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
+      spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
       if(G.got>=7){
         G.mode='won';sfx('win');
         if(document.exitPointerLock)document.exitPointerLock();
-      }else showToast('CRYSTAL '+G.got+'/7');
+      }else showToast('SHARD '+G.got+'/7');
     }
   });
   /* enemies */
@@ -586,20 +595,23 @@ function drawSprite(spr,sx,syTop,dw,dh,dist,flashCol){
       var idx=base+px;
       if(dist>=depthBuf[idx])continue;
       if(flashCol>=0)col=flashCol;
-      else if(fogAmt&&BAYER[bRow+(px&3)]<fogAmt)col=14;
+      else if(fogAmt&&BAYER[bRow+(px&3)]<fogAmt)col=13;
       else if(darkAmt&&BAYER[bRow+(px&3)]<darkAmt)col=DARK[col];
       buf32[idx]=PAL32[col];
       depthBuf[idx]=dist;
     }
   }
 }
+var EMBER_X=new Float32Array(44),EMBER_Y=new Float32Array(44),EMBER_V=new Float32Array(44);
+for(var ei=0;ei<44;ei++){EMBER_X[ei]=hash2(ei,7)*W;EMBER_Y[ei]=hash2(ei,13)*H;
+  EMBER_V[ei]=2+hash2(ei,29)*5;}
 var COL_OFF=new Float32Array(W);
 for(var co=0;co<W;co++)COL_OFF[co]=Math.atan2(co-W/2,FOCAL);
 var SKYCOL=new Uint8Array((HORIZON+8)*4);
 for(var sy2=0;sy2<HORIZON+8;sy2++)for(var sx2=0;sx2<4;sx2++){
   var tt=sy2/HORIZON,bv=BAYER[(sy2&3)*4+sx2];
-  SKYCOL[sy2*4+sx2]=tt<0.42?(bv<smooth(0.3,0.48,tt)?13:12)
-                           :(bv<smooth(0.55,0.92,tt)?14:13);
+  SKYCOL[sy2*4+sx2]=tt<0.42?(bv<smooth(0.25,0.48,tt)?13:12)
+                           :(bv<smooth(0.6,0.95,tt)?14:13);
 }
 function render(){
   var camX,camZ,camY,yaw;
@@ -623,11 +635,11 @@ function render(){
   var sunX=W/2+Math.tan(sunDiff)*FOCAL,sunY=36;
   for(var x=0;x<W;x++){
     var a=yaw+COL_OFF[x];
-    var ridgeTop=HORIZON-16-7*Math.sin(a*3+1.3)-5*Math.sin(a*7+0.5)-3*Math.sin(a*13+2.1);
+    var ridgeTop=HORIZON-12-13*Math.abs(Math.sin(a*4.5+1.3))-7*Math.abs(Math.sin(a*11+0.5))-3*Math.sin(a*23+2.1);
     var xd=x&3;
     for(var y=0;y<HORIZON+8;y++){
       var col;
-      if(y>=ridgeTop)col=(y>ridgeTop+9&&BAYER[(y&3)*4+xd]<0.35)?10:11;
+      if(y>=ridgeTop)col=(y>ridgeTop+9&&BAYER[(y&3)*4+xd]<0.3)?9:11;
       else col=SKYCOL[y*4+xd];
       buf32[y*W+x]=PAL32[col];
     }
@@ -638,9 +650,9 @@ function render(){
       var px=Math.round(sunX+sx),py=sunY+sy;
       if(px<0||px>=W||py<0||py>=H)continue;
       var dd=sx*sx+sy*sy;
-      if(dd<64)buf32[py*W+px]=PAL32[3];
-      else if(dd<150&&BAYER[(py&3)*4+(px&3)]<0.75)buf32[py*W+px]=PAL32[15];
-      else if(dd<196&&BAYER[(py&3)*4+(px&3)]<0.3)buf32[py*W+px]=PAL32[14];
+      if(dd<64)buf32[py*W+px]=PAL32[14];
+      else if(dd<150&&BAYER[(py&3)*4+(px&3)]<0.75)buf32[py*W+px]=PAL32[13];
+      else if(dd<196&&BAYER[(py&3)*4+(px&3)]<0.3)buf32[py*W+px]=PAL32[12];
     }
   }
   for(var ci=0;ci<7;ci++){
@@ -649,11 +661,11 @@ function render(){
     var cx=W/2+Math.tan(cd)*FOCAL;
     if(cx<-60||cx>W+60)continue;
     var cy=14+((ci*23)%30),cw=34+((ci*17)%26);
-    rectDither(Math.round(cx-cw/2),cy,cw,4,14,0.55);
-    rectDither(Math.round(cx-cw/3),cy-3,cw*2/3|0,3,3,0.4);
+    rectDither(Math.round(cx-cw/2),cy,cw,4,11,0.6);
+    rectDither(Math.round(cx-cw/3),cy-3,cw*2/3|0,3,12,0.45);
   }
   /* voxel terrain, front to back per column */
-  var waterPhase=(G.time*2.2)|0;
+  var waterPhase=(G.time*3.0)|0; /* lava flow phase */
   for(x=0;x<W;x++){
     var dx=Math.sin(yaw+COL_OFF[x]),dz=-Math.cos(yaw+COL_OFF[x]);
     var dist=0.55;
@@ -669,7 +681,6 @@ function render(){
       var yTop=Math.ceil(HORIZON-(topH-camY)*FOCAL/dist);
       if(yTop<yBuf[x]){
         var ci2=colorMap[((wz|0)*MAP+(wx|0))];
-        if(isWater)ci2=2;
         var fog=clamp((dist-62)/80,0,0.55);
         var darkAmt=dist>48?clamp((dist-48)/95,0,0.4):0;
         var nearDetail=(!isWater&&dist<48)?0.08:0;
@@ -677,8 +688,9 @@ function render(){
         for(y=yStart;y<yBuf[x];y++){
           var c=ci2;
           var b=BAYER[(y&3)*4+(x&3)];
-          if(isWater){if(b<0.16)c=1;else if(b>0.97)c=3;}
-          else if(b<fog)c=(y<HORIZON+14)?14:13;
+          if(isWater){var bb=BAYER[((y+waterPhase)&3)*4+(x&3)];
+            if(ci2===2&&bb>0.96)c=15;else if(b>0.97)c=14;}
+          else if(b<fog)c=(y<HORIZON+14)?13:12;
           else if(b<darkAmt)c=DARK[c];
           else if(b<nearDetail)c=(c===9?10:DARK[c]);
           var idx=y*W+x;
@@ -733,11 +745,11 @@ function render(){
       ((G.time*6+j)%2<1?SENT_A:SENT_B));
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,bbFlash[j]?15:-1);
     if(bbType[j]===1&&fwd<70){
-      /* amber glow sparkle */
+      /* blood shard glow sparkle */
       var gy=Math.round(baseScreenY-dh-3-Math.sin(G.time*5+j)*2);
       var gx=Math.round(sx);
       if(gx>=0&&gx<W&&gy>=0&&gy<H&&fwd<depthBuf[gy*W+gx])
-        buf32[gy*W+gx]=PAL32[3];
+        buf32[gy*W+gx]=PAL32[1];
     }
   }
   bbIdx.length=BB_MAX;
@@ -758,6 +770,14 @@ function render(){
       if(pf<depthBuf[pidx]){buf32[pidx]=PAL32[p.col];depthBuf[pidx]=pf;}
     }
   }
+  /* floating embers, preallocated, no per-frame allocation */
+  for(i=0;i<44;i++){
+    var ex=(EMBER_X[i]+G.time*EMBER_V[i])%W;
+    var ey=(EMBER_Y[i]-G.time*(4+EMBER_V[i]*2))%H;
+    if(ey<0)ey+=H;
+    var eidx=(ey|0)*W+(ex|0);
+    if(depthBuf[eidx]>6)buf32[eidx]=PAL32[(i&3)===0?15:14];
+  }
   if(G.mode!=='menu')drawViewmodelAndHud();
   else drawMenu();
   ctx.putImageData(img,0,0);
@@ -774,78 +794,84 @@ function drawSpriteFlat(spr,x,y,scale){
   }
 }
 function drawViewmodelAndHud(){
-  /* gun viewmodel, bottom centre-right, bob + recoil */
+  /* vignette over the world, under the HUD */
+  rectDither(0,0,W,12,0,0.4);rectDither(0,H-12,W,12,0,0.45);
+  rectDither(0,0,14,H,0,0.4);rectDither(W-14,0,14,H,0,0.4);
+  /* gun viewmodel, bottom centre, bob + recoil */
   var bobX=Math.sin(G.bob)*2,bobY2=Math.abs(Math.cos(G.bob))*2;
-  var gx=Math.round(W/2-25+bobX),gy=Math.round(H-50+bobY2+G.recoil*7);
+  var gx=Math.round(W/2-12+bobX),gy=Math.round(H-60+bobY2+G.recoil*7);
   if(G.reloadT>0)gy+=Math.sin((0.9-G.reloadT)/0.9*Math.PI)*12;
-  if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+28,gy-17,2);
+  if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+9,gy-26,3);
   drawSpriteFlat(GUN_SPR,gx,gy,3);
   /* crosshair + hitmarker */
   var cx=W/2,cy=HORIZON+8;
   rect(cx-8,cy-1,6,3,0);rect(cx+3,cy-1,6,3,0);
   rect(cx-1,cy-8,3,6,0);rect(cx-1,cy+3,3,6,0);
-  rect(cx-7,cy,5,1,3);rect(cx+3,cy,5,1,3);
-  rect(cx,cy-7,1,5,3);rect(cx,cy+3,1,5,3);
+  rect(cx-7,cy,5,1,14);rect(cx+3,cy,5,1,14);
+  rect(cx,cy-7,1,5,14);rect(cx,cy+3,1,5,14);
   if(G.hitmark>0){
     [[-8,-8],[6,-8],[-8,6],[6,6]].forEach(function(o){
       rect(cx+o[0],cy+o[1],3,1,15);rect(cx+o[0]+(o[0]<0?0:2),cy+o[1]+(o[1]<0?1:-1),1,2,15);
     });
   }
   /* HUD top bar */
-  rect(0,0,W,15,0);rect(0,15,W,1,15);
+  rect(0,0,W,15,0);rect(0,15,W,1,1);
   drawText(5,3,'HP',2,3);
-  rect(24,4,54,7,0);
+  rect(24,4,54,7,9);
   var hpW=Math.round(52*clamp(G.health,0,100)/100);
-  rect(25,5,hpW,5,G.health>45?7:(G.health>22?15:13));
+  rect(25,5,hpW,5,G.health<=25&&Math.sin(G.time*8)>0?15:1);
   drawText(84,3,String(Math.ceil(G.health)),2,3);
   drawSpriteFlat(CRYSTAL_SPR,124,1,1);
-  drawText(138,3,G.got+'/7',2,15);
+  drawText(138,3,G.got+'/7',2,3);
   drawText(176,3,'KILLS '+G.kills,2,3);
   drawText(315,3,fmtTime(G.timer),2,3,'r');
   /* ammo bottom right */
   var ammoTxt=G.reloadT>0?'RELOAD':(G.ammo+'/'+G.mag);
-  rect(W-86,H-17,86,17,0);rect(W-86,H-17,86,1,15);
-  drawText(W-5,H-14,ammoTxt,2,G.ammo<=3&&G.reloadT<=0?13:3,'r');
+  rect(W-86,H-17,86,17,0);rect(W-86,H-17,86,1,1);
+  drawText(W-5,H-14,ammoTxt,2,G.ammo<=3&&G.reloadT<=0?1:14,'r');
   if(G.muted)drawText(5,H-14,'MUTED',1,13);
   /* compass strip: N/E/S/W ticks from snapped yaw */
   var dirs=['N','E','S','W'];
   for(var i=0;i<4;i++){
     var da=Math.atan2(Math.sin(i*Math.PI/2-player.yaw),Math.cos(i*Math.PI/2-player.yaw));
-    if(Math.abs(da)<0.85)drawText(Math.round(W/2+da*90),17,dirs[i],1,i===0?15:3,'c');
+    if(Math.abs(da)<0.85)drawText(Math.round(W/2+da*90),17,dirs[i],1,i===0?14:3,'c');
   }
   if(G.toastT>0&&G.mode==='playing'){
     rect(W/2-textW(G.toast,2)/2-6,28,textW(G.toast,2)+12,16,0);
-    drawText(W/2,32,G.toast,2,15,'c');
+    rect(W/2-textW(G.toast,2)/2-6,43,textW(G.toast,2)+12,1,1);
+    drawText(W/2,32,G.toast,2,14,'c');
   }
   if(G.hurt>0){
     var amt=clamp(G.hurt,0,0.45);
-    rectDither(0,0,W,10,13,amt);rectDither(0,H-10,W,10,13,amt);
-    rectDither(0,0,10,H,13,amt);rectDither(W-10,0,10,H,13,amt);
+    rectDither(0,0,W,10,1,amt);rectDither(0,H-10,W,10,1,amt);
+    rectDither(0,0,10,H,1,amt);rectDither(W-10,0,10,H,1,amt);
   }
   if(G.health<=25&&G.mode==='playing'&&Math.sin(G.time*6)>0)
-    rectDither(0,0,W,4,13,0.6);
+    rectDither(0,0,W,4,1,0.6);
   if(G.mode==='won'||G.mode==='dead'){
     rectDither(0,0,W,H,0,0.62);
     if(G.mode==='won'){
-      drawText(W/2,52,'VALE RESTORED',3,15,'c');
-      drawText(W/2,78,'ALL 7 CRYSTALS FOUND',2,3,'c');
+      drawText(W/2,52,'SHARDS CLAIMED',3,14,'c');
+      drawText(W/2,78,'ALL 7 BLOOD SHARDS FOUND',2,3,'c');
     }else{
-      drawText(W/2,52,'YOU FELL',3,13,'c');
-      drawText(W/2,78,'CRYSTALS '+G.got+'/7',2,3,'c');
+      drawText(W/2,52,'YOU DIED',3,1,'c');
+      drawText(W/2,78,'SHARDS '+G.got+'/7',2,3,'c');
     }
     drawText(W/2,98,'TIME '+fmtTime(G.timer)+'  KILLS '+G.kills,2,3,'c');
-    if(Math.sin(G.time*4)>-0.2)
-      drawText(W/2,124,'CLICK OR TAP TO RETRY',2,7,'c');
+    drawText(W/2,124,'CLICK OR TAP TO RETRY',2,Math.sin(G.time*4)>0?15:14,'c');
   }
 }
 function drawMenu(){
   rectDither(0,0,W,H,0,0.34);
-  drawSpriteFlat(CRYSTAL_SPR,W/2-15,16,3);
-  drawText(W/2,58,'CRYSTAL VALE',4,15,'c');
-  drawText(W/2,84,'FIND 7 AMBER CRYSTALS',2,3,'c');
-  drawText(W/2,98,'GUARDED BY STONE SENTINELS',1,3,'c');
-  if(Math.sin(G.time*4)>-0.2)
-    drawText(W/2,116,'CLICK OR TAP TO START',2,7,'c');
+  rectDither(28,46,264,86,0,0.78);
+  rect(28,46,264,2,1);rect(28,130,264,2,1);
+  rectDither(38,136,244,38,0,0.7);
+  drawSpriteFlat(CRYSTAL_SPR,W/2-15,6,3);
+  drawText(W/2,54,'CRYSTAL VALE',4,13,'c');
+  rect(W/2-70,76,140,2,1);
+  drawText(W/2,84,'FIND 7 BLOOD SHARDS',2,14,'c');
+  drawText(W/2,98,'GUARDED BY HELL BRUTES',1,3,'c');
+  drawText(W/2,118,'CLICK OR TAP TO START',2,Math.sin(G.time*4)>0?15:14,'c');
   drawText(W/2,138,'WASD MOVE - MOUSE LOOK - CLICK FIRE',1,3,'c');
   drawText(W/2,148,'SPACE JUMP - R RELOAD - M MUTE',1,3,'c');
   drawText(W/2,160,'TOUCH: LEFT STICK - DRAG TO LOOK',1,3,'c');

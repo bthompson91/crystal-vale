@@ -30,6 +30,18 @@ ok(/maximum-scale=1/.test(html) && /user-scalable=no/.test(html) &&
    /viewport-fit=cover/.test(html), 'viewport zoom lock present');
 ok(/touch-action:none/.test(html) && /overscroll-behavior:none/.test(html),
    'touch-action + overscroll lock present');
+ok(html.includes('FIND 7 BLOOD SHARDS') && html.includes('GUARDED BY HELL BRUTES'),
+   'hell objective text present');
+ok(!html.includes('AMBER CRYSTALS') && !html.includes('STONE SENTINELS'),
+   'old happy objective text gone');
+// palette: no bright green, no teal, no blue sky left
+const palM = html.match(/var PAL=\[([\s\S]*?)\];/);
+const pal = palM ? [...palM[1].matchAll(/\[(\d+),(\d+),(\d+)\]/g)]
+  .map(m => [+m[1], +m[2], +m[3]]) : [];
+ok(pal.length === 16, 'palette has 16 colours (' + pal.length + ')');
+ok(!pal.some(c => c[1] > c[0] + 40 && c[1] > c[2] + 40), 'no bright green in palette');
+ok(!pal.some(c => c[1] > 90 && c[2] > 90 && c[0] < 80), 'no teal in palette');
+ok(!pal.some(c => c[2] > c[0] + 30), 'no blue sky in palette');
 ok(html.includes('gesturestart') && html.includes('gesturechange') &&
    html.includes('gestureend') && html.includes('dblclick') &&
    html.includes('lastTouchEnd'), 'gesture/dblclick/double-tap handlers present');
@@ -66,7 +78,7 @@ const CV = sandbox.CrystalVale;
 ok(!!CV, 'boots and exposes CrystalVale');
 ok(CV.state().mode === 'menu', 'starts in menu');
 ok(CV.state().trees >= 100, 'trees >= 100 (' + CV.state().trees + ')');
-ok(CV.crystals.length === 7, '7 crystals');
+ok(CV.crystals.length === 7, '7 blood shards');
 ok(CV.enemies.length === 8, '8 enemies');
 
 function frameStats() {
@@ -118,7 +130,7 @@ const e = CV.enemies[0];
 CV.teleport(e.x, e.z + 8);
 CV.setYaw(Math.atan2(e.x - CV.player.x, -(e.z - CV.player.z)));
 for (let s = 0; s < 3; s++) { CV.update(0.2); CV.fire(); }
-ok(!e.alive && CV.state().kills >= 1, '3 hits kill sentinel, kill counted');
+ok(!e.alive && CV.state().kills >= 1, '3 hits kill brute, kill counted');
 
 // crystal collect + win
 for (const c of CV.crystals) {
@@ -126,8 +138,8 @@ for (const c of CV.crystals) {
   CV.teleport(c.x, c.z);
   CV.update(1 / 60);
 }
-ok(CV.state().got === 7, 'all crystals collectable');
-ok(CV.state().mode === 'won', 'win state at 7 crystals');
+ok(CV.state().got === 7, 'all shards collectable');
+ok(CV.state().mode === 'won', 'win state at 7 shards');
 
 // restart + death
 CV.start();
@@ -154,16 +166,19 @@ for (let i = 0; i < 18; i++) CV.update(1 / 60);
 CV.keys['w'] = false;
 CV.render();
 const SCALE = 3, PW = CV.W * SCALE, PH = CV.H * SCALE;
-const raw = Buffer.alloc(PH * (1 + PW * 3));
-let o = 0;
-for (let y = 0; y < PH; y++) {
-  raw[o++] = 0;
-  const sy = (y / SCALE) | 0;
-  for (let x = 0; x < PW; x++) {
-    const sx = (x / SCALE) | 0;
-    const v = CV.buf32[sy * CV.W + sx];
-    raw[o++] = v & 255; raw[o++] = (v >> 8) & 255; raw[o++] = (v >> 16) & 255;
+function frameRaw() {
+  const raw = Buffer.alloc(PH * (1 + PW * 3));
+  let o = 0;
+  for (let y = 0; y < PH; y++) {
+    raw[o++] = 0;
+    const sy = (y / SCALE) | 0;
+    for (let x = 0; x < PW; x++) {
+      const sx = (x / SCALE) | 0;
+      const v = CV.buf32[sy * CV.W + sx];
+      raw[o++] = v & 255; raw[o++] = (v >> 8) & 255; raw[o++] = (v >> 16) & 255;
+    }
   }
+  return raw;
 }
 function crc32(buf) {
   let table = crc32.t;
@@ -185,16 +200,32 @@ function chunk(type, data) {
   const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 }
-const ihdr = Buffer.alloc(13);
-ihdr.writeUInt32BE(PW, 0); ihdr.writeUInt32BE(PH, 4);
-ihdr[8] = 8; ihdr[9] = 2;
-const png = Buffer.concat([
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-  chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
-]);
-mkdirSync(join(root, 'screenshots'), { recursive: true });
-writeFileSync(join(root, 'screenshots', 'frame.png'), png);
-console.log('info - wrote screenshots/frame.png', png.length, 'bytes');
+function writePng(name) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(PW, 0); ihdr.writeUInt32BE(PH, 4);
+  ihdr[8] = 8; ihdr[9] = 2;
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(frameRaw())), chunk('IEND', Buffer.alloc(0)),
+  ]);
+  mkdirSync(join(root, 'screenshots'), { recursive: true });
+  writeFileSync(join(root, 'screenshots', name), png);
+  console.log('info - wrote screenshots/' + name, png.length, 'bytes');
+}
+writePng('frame-hell.png');
+// start screen shot
+CV.G.mode = 'menu';
+for (let i = 0; i < 30; i++) CV.update(1 / 60);
+CV.render();
+writePng('frame-hell-menu.png');
+// brute close-up shot
+CV.start();
+const eb = CV.enemies[0];
+CV.teleport(eb.x, eb.z + 11);
+CV.setYaw(Math.atan2(eb.x - CV.player.x, -(eb.z - CV.player.z)));
+CV.update(1 / 60);
+CV.render();
+writePng('frame-hell-brute.png');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

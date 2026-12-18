@@ -21,11 +21,21 @@ Open `index.html`, or play the GitHub Pages build.
 - Wading through lava slows you down. Steep slopes slow or block you.
 - Collect all 7 blood shards. Brutes take 3 hits and hit back up close.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
+- The view adapts to the screen: tall phone, square, widescreen and
+  ultrawide all fill the display with no letterbox bars. Rotating or
+  resizing mid-run keeps your health, shards, kills and timer.
 
 ## Tech
 
-- Single self-contained `index.html` (320x180 software renderer,
-  CSS-upscaled with `image-rendering: pixelated`).
+- Single self-contained `index.html`, software renderer CSS-upscaled
+  with `image-rendering: pixelated`.
+- Internal resolution follows the window aspect at a fixed pixel
+  budget (about 57,600 pixels, capped at 64,000), so frame cost stays
+  flat: 163x353 on a 9:19.5 phone, 180x320 at 9:16, 240x240 square,
+  320x180 at 16:9, 370x156 at 21:9, 453x127 at 32:9.
+- Horizontal FOV follows aspect too, about 61 degrees tall, 75 at
+  16:9, 103 at 32:9, so portrait is not a tunnel and ultrawide does
+  not fisheye. HUD, menu and gun scale with the frame.
 - Procedural 256x256 heightfield + colour map baked at load from a fixed seed.
 - Comanche-style voxel terrain, front to back per column.
 - Animated lava, floating embers, procedural WebAudio bleeps, no audio files.
@@ -37,5 +47,6 @@ node scripts/check.mjs
 ```
 
 Syntax check, headless harness (boot, move, fire, reload, kill, collect,
-win, death, zoom-lock and palette assertions), and rendered frames at
-`screenshots/frame-hell.png` and `screenshots/frame-hell-menu.png`.
+win, death, zoom-lock and palette assertions, plus aspect/FOV/layout
+checks from 9:19.5 to 32:9 and resize state survival), and rendered
+frames in `screenshots/`, including tall and ultrawide views.

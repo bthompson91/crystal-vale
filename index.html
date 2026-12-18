@@ -11,15 +11,19 @@
     font-family:ui-monospace,Menlo,Consolas,monospace}
   #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0a0608;
     touch-action:none;overscroll-behavior:none}
-  canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;
+  canvas{width:100vw;height:100vh;width:100dvw;height:100dvh;display:block;
     image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;background:#341818}
   .tbtn{position:fixed;z-index:5;display:none;align-items:center;justify-content:center;
-    width:76px;height:76px;border-radius:50%;border:3px solid rgba(255,120,40,.8);
+    width:clamp(64px,17vmin,80px);height:clamp(64px,17vmin,80px);border-radius:50%;
+    border:3px solid rgba(255,120,40,.8);
     background:rgba(10,6,8,.45);color:#ffb060;font:700 14px ui-monospace,Menlo,monospace;
     touch-action:none;-webkit-tap-highlight-color:transparent}
   .tbtn.on{background:rgba(198,24,28,.55)}
-  #btnFire{right:18px;bottom:96px}
-  #btnJump{right:104px;bottom:22px;width:64px;height:64px}
+  #btnFire{right:calc(16px + env(safe-area-inset-right));
+    bottom:calc(20px + env(safe-area-inset-bottom))}
+  #btnJump{right:calc(108px + env(safe-area-inset-right));
+    bottom:calc(20px + env(safe-area-inset-bottom));
+    width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px)}
   #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;border-radius:50%;
     border:3px solid rgba(255,120,40,.55);background:rgba(10,6,8,.3);touch-action:none;pointer-events:none}
   #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;
@@ -38,8 +42,11 @@
 /* Crystal Vale - voxel-space FPS prototype.
    Principles borrowed from retro-3d-ridge: baked heightfield world,
    finite (128) camera angles, locked 16-colour palette, depth-buffer
-   occlusion for billboards. No WebGL, no assets, hand-coded sprites. */
-var W=320,H=180,FOCAL=210,HORIZON=82,MAP=256,WATER=1.15;
+   occlusion for billboards. No WebGL, no assets, hand-coded sprites.
+   Internal resolution adapts to the window aspect at a fixed pixel
+   budget, so tall phones and ultrawide monitors fill the screen. */
+var W=320,H=180,FOCAL=210,HORIZON=83,HFOV=75,ASPECT=16/9,TANHALF=0.76;
+var MAP=256,WATER=1.15,PIXEL_BUDGET=57600;
 var YAW_STEPS=128,YAW_STEP=Math.PI*2/YAW_STEPS;
 /* hell palette: black, blood, lava, bone, scorched earth, smoke, ember */
 var PAL=[[10,6,8],[198,24,28],[232,84,12],[232,214,178],[150,108,72],
@@ -48,12 +55,65 @@ var PAL=[[10,6,8],[198,24,28],[232,84,12],[232,214,178],[150,108,72],
 var DARK=[0,9,13,4,9,0,5,6,9,0,9,0,11,12,13,14];
 var canvas=document.getElementById('game');
 var ctx=canvas.getContext('2d');
-var img=ctx.createImageData(W,H);
-var buf32=new Uint32Array(img.data.buffer);
 var PAL32=PAL.map(function(c){return (255<<24)|(c[2]<<16)|(c[1]<<8)|c[0];});
-var depthBuf=new Float32Array(W*H);
-var yBuf=new Int16Array(W);
+var img=null,buf32=null,depthBuf=null,yBuf=null,COL_OFF=null,SKYCOL=null;
+/* horizontal FOV by aspect: no tunnel in portrait, no fisheye ultrawide */
+var FOV_ANCHORS=[[0.42,60],[0.5625,62],[1,68],[1.333,72],[1.778,75],
+  [2.333,88],[3.556,103]];
+function hfovForAspect(a){
+  if(a<=FOV_ANCHORS[0][0])return FOV_ANCHORS[0][1];
+  for(var i=1;i<FOV_ANCHORS.length;i++){
+    if(a<=FOV_ANCHORS[i][0]){
+      var a0=FOV_ANCHORS[i-1],a1=FOV_ANCHORS[i];
+      var t=(Math.log(a)-Math.log(a0[0]))/(Math.log(a1[0])-Math.log(a0[0]));
+      return a0[1]+(a1[1]-a0[1])*t;
+    }
+  }
+  return FOV_ANCHORS[FOV_ANCHORS.length-1][1];
+}
+function computeView(vw,vh){
+  ASPECT=clamp((vw||320)/Math.max(1,vh||180),0.42,3.556);
+  W=Math.max(96,Math.round(Math.sqrt(PIXEL_BUDGET*ASPECT)));
+  H=Math.max(80,Math.round(W/ASPECT));
+  while(W*H>64000){if(W>H)W--;else H--;}
+  HFOV=hfovForAspect(ASPECT);
+  FOCAL=(W/2)/Math.tan(HFOV*Math.PI/360);
+  TANHALF=(W/2)/FOCAL;
+  HORIZON=Math.round(H*0.46);
+}
+function allocBuffers(){
+  canvas.width=W;canvas.height=H;
+  img=ctx.createImageData(W,H);
+  buf32=new Uint32Array(img.data.buffer);
+  depthBuf=new Float32Array(W*H);
+  yBuf=new Int16Array(W);
+  COL_OFF=new Float32Array(W);
+  for(var co=0;co<W;co++)COL_OFF[co]=Math.atan2(co-W/2,FOCAL);
+  SKYCOL=new Uint8Array((HORIZON+8)*4);
+  for(var sy=0;sy<HORIZON+8;sy++)for(var sx=0;sx<4;sx++){
+    var tt=sy/Math.max(1,HORIZON),bv=BAYER[(sy&3)*4+sx];
+    SKYCOL[sy*4+sx]=tt<0.42?(bv<smooth(0.25,0.48,tt)?13:12)
+                             :(bv<smooth(0.6,0.95,tt)?14:13);
+  }
+}
+/* resize only: realloc buffers + layout, never touches game state */
+function applyView(vw,vh){
+  var ow=W,oh=H;
+  computeView(vw,vh);
+  if(img&&W===ow&&H===oh){if(!HUDL)computeLayouts();return false;}
+  allocBuffers();
+  computeLayouts();
+  return true;
+}
+function resizeToWindow(){
+  var vw=window.innerWidth,vh=window.innerHeight;
+  if(window.visualViewport){
+    vw=window.visualViewport.width;vh=window.visualViewport.height;
+  }
+  applyView(vw,vh);
+}
 var BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(function(v){return (v+0.5)/16;});
+allocBuffers();
 
 /* ---------- deterministic rng + value noise ---------- */
 function mulberry(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
@@ -281,6 +341,7 @@ Y:"101101010010010",Z:"111001010100111",
 ">":"100010001010100","<":"001010100010001","=":"000111000111000"};
 function textW(s,sc){return s.length*4*sc-sc;}
 function drawText(x,y,s,sc,col,align){
+  x=Math.round(x);y=Math.round(y);
   s=String(s).toUpperCase();
   if(align==='c')x-=textW(s,sc)>>1;
   if(align==='r')x-=textW(s,sc);
@@ -297,11 +358,13 @@ function drawText(x,y,s,sc,col,align){
   }
 }
 function rect(x,y,w,h,col){
+  x=Math.round(x);y=Math.round(y);w=Math.round(w);h=Math.round(h);
   var c32=PAL32[col];
   var x0=Math.max(0,x),y0=Math.max(0,y),x1=Math.min(W,x+w),y1=Math.min(H,y+h);
   for(var py=y0;py<y1;py++){var row=py*W;for(var px=x0;px<x1;px++)buf32[row+px]=c32;}
 }
 function rectDither(x,y,w,h,col,amt){
+  x=Math.round(x);y=Math.round(y);w=Math.round(w);h=Math.round(h);
   var c32=PAL32[col];
   var x0=Math.max(0,x),y0=Math.max(0,y),x1=Math.min(W,x+w),y1=Math.min(H,y+h);
   for(var py=y0;py<y1;py++)for(var px=x0;px<x1;px++)
@@ -602,17 +665,10 @@ function drawSprite(spr,sx,syTop,dw,dh,dist,flashCol){
     }
   }
 }
+/* ember positions are screen fractions, so resize needs no rebuild */
 var EMBER_X=new Float32Array(44),EMBER_Y=new Float32Array(44),EMBER_V=new Float32Array(44);
-for(var ei=0;ei<44;ei++){EMBER_X[ei]=hash2(ei,7)*W;EMBER_Y[ei]=hash2(ei,13)*H;
+for(var ei=0;ei<44;ei++){EMBER_X[ei]=hash2(ei,7);EMBER_Y[ei]=hash2(ei,13);
   EMBER_V[ei]=2+hash2(ei,29)*5;}
-var COL_OFF=new Float32Array(W);
-for(var co=0;co<W;co++)COL_OFF[co]=Math.atan2(co-W/2,FOCAL);
-var SKYCOL=new Uint8Array((HORIZON+8)*4);
-for(var sy2=0;sy2<HORIZON+8;sy2++)for(var sx2=0;sx2<4;sx2++){
-  var tt=sy2/HORIZON,bv=BAYER[(sy2&3)*4+sx2];
-  SKYCOL[sy2*4+sx2]=tt<0.42?(bv<smooth(0.25,0.48,tt)?13:12)
-                           :(bv<smooth(0.6,0.95,tt)?14:13);
-}
 function render(){
   var camX,camZ,camY,yaw;
   if(G.mode==='menu'){
@@ -632,10 +688,12 @@ function render(){
   var sunYaw=-0.85;
   /* sky bands + ridge silhouette + sun + clouds */
   var sunDiff=Math.atan2(Math.sin(sunYaw-yaw),Math.cos(sunYaw-yaw));
-  var sunX=W/2+Math.tan(sunDiff)*FOCAL,sunY=36;
+  var sunX=W/2+Math.tan(sunDiff)*FOCAL,sunY=Math.round(H*0.2);
+  var ridgeAmp=clamp(H/180,0.65,1.35);
   for(var x=0;x<W;x++){
     var a=yaw+COL_OFF[x];
-    var ridgeTop=HORIZON-12-13*Math.abs(Math.sin(a*4.5+1.3))-7*Math.abs(Math.sin(a*11+0.5))-3*Math.sin(a*23+2.1);
+    var ridgeTop=HORIZON-(12+13*Math.abs(Math.sin(a*4.5+1.3))
+      +7*Math.abs(Math.sin(a*11+0.5))+3*Math.sin(a*23+2.1))*ridgeAmp;
     var xd=x&3;
     for(var y=0;y<HORIZON+8;y++){
       var col;
@@ -645,24 +703,28 @@ function render(){
     }
     yBuf[x]=H;
   }
-  if(sunX>-30&&sunX<W+30){
-    for(var sy=-14;sy<=14;sy++)for(var sx=-14;sx<=14;sx++){
+  var sunR=Math.max(8,Math.min(16,Math.round(FOCAL*0.067)));
+  if(sunX>-sunR*2&&sunX<W+sunR*2){
+    for(var sy=-sunR;sy<=sunR;sy++)for(var sx=-sunR;sx<=sunR;sx++){
       var px=Math.round(sunX+sx),py=sunY+sy;
       if(px<0||px>=W||py<0||py>=H)continue;
-      var dd=sx*sx+sy*sy;
-      if(dd<64)buf32[py*W+px]=PAL32[14];
-      else if(dd<150&&BAYER[(py&3)*4+(px&3)]<0.75)buf32[py*W+px]=PAL32[13];
-      else if(dd<196&&BAYER[(py&3)*4+(px&3)]<0.3)buf32[py*W+px]=PAL32[12];
+      var dd=(sx*sx+sy*sy)/(sunR*sunR);
+      if(dd<0.33)buf32[py*W+px]=PAL32[14];
+      else if(dd<0.77&&BAYER[(py&3)*4+(px&3)]<0.75)buf32[py*W+px]=PAL32[13];
+      else if(dd<1&&BAYER[(py&3)*4+(px&3)]<0.3)buf32[py*W+px]=PAL32[12];
     }
   }
+  var cloudScale=clamp(W/320,0.6,1.4);
   for(var ci=0;ci<7;ci++){
     var ca=ci*0.97+0.4;
     var cd=Math.atan2(Math.sin(ca-yaw),Math.cos(ca-yaw));
     var cx=W/2+Math.tan(cd)*FOCAL;
     if(cx<-60||cx>W+60)continue;
-    var cy=14+((ci*23)%30),cw=34+((ci*17)%26);
-    rectDither(Math.round(cx-cw/2),cy,cw,4,11,0.6);
-    rectDither(Math.round(cx-cw/3),cy-3,cw*2/3|0,3,12,0.45);
+    var cy=Math.round((14+((ci*23)%30))*H/180);
+    var cw=Math.round((34+((ci*17)%26))*cloudScale);
+    var ch=Math.max(2,Math.round(4*H/180));
+    rectDither(Math.round(cx-cw/2),cy,cw,ch,11,0.6);
+    rectDither(Math.round(cx-cw/3),cy-ch+1,cw*2/3|0,Math.max(2,ch-1),12,0.45);
   }
   /* voxel terrain, front to back per column */
   var waterPhase=(G.time*3.0)|0; /* lava flow phase */
@@ -711,7 +773,7 @@ function render(){
     var fwd=ddx*fx+ddz*fz;
     if(fwd<0.8||fwd>135)return;
     var right=ddx*rx+ddz*rz;
-    if(Math.abs(right)>fwd*1.15+4)return;
+    if(Math.abs(right)>fwd*(TANHALF+0.1)+4)return;
     bbX[n]=bx;bbZ[n]=bz;bbY[n]=by;bbW[n]=bw;bbH[n]=bh;
     bbD[n]=fwd;bbType[n]=type;bbFlash[n]=flash;n++;
   }
@@ -746,7 +808,7 @@ function render(){
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,bbFlash[j]?15:-1);
     if(bbType[j]===1&&fwd<70){
       /* blood shard glow sparkle */
-      var gy=Math.round(baseScreenY-dh-3-Math.sin(G.time*5+j)*2);
+      var gy=Math.round(baseScreenY-dh-3*FOCAL/210-Math.sin(G.time*5+j)*2);
       var gx=Math.round(sx);
       if(gx>=0&&gx<W&&gy>=0&&gy<H&&fwd<depthBuf[gy*W+gx])
         buf32[gy*W+gx]=PAL32[1];
@@ -772,8 +834,8 @@ function render(){
   }
   /* floating embers, preallocated, no per-frame allocation */
   for(i=0;i<44;i++){
-    var ex=(EMBER_X[i]+G.time*EMBER_V[i])%W;
-    var ey=(EMBER_Y[i]-G.time*(4+EMBER_V[i]*2))%H;
+    var ex=(EMBER_X[i]*W+G.time*EMBER_V[i])%W;
+    var ey=(EMBER_Y[i]*H-G.time*(4+EMBER_V[i]*2))%H;
     if(ey<0)ey+=H;
     var eidx=(ey|0)*W+(ex|0);
     if(depthBuf[eidx]>6)buf32[eidx]=PAL32[(i&3)===0?15:14];
@@ -787,94 +849,251 @@ function fmtTime(s){
   return m+':'+(ss<10?'0':'')+ss;
 }
 function drawSpriteFlat(spr,x,y,scale){
-  for(var r=0;r<spr.length;r++)for(var c=0;c<spr[r].length;c++){
-    var ch=spr[r][c];
-    if(ch==='.'||CHARCOL[ch]===undefined)continue;
-    rect(x+c*scale,y+r*scale,scale,scale,CHARCOL[ch]);
+  var rows=spr.length,cols=spr[0].length;
+  var dw=Math.max(1,Math.round(cols*scale)),dh=Math.max(1,Math.round(rows*scale));
+  x=Math.round(x);y=Math.round(y);
+  for(var dy=0;dy<dh;dy++){
+    var r=Math.min(rows-1,(dy/scale)|0),py=y+dy;
+    if(py<0||py>=H)continue;
+    for(var dx=0;dx<dw;dx++){
+      var c=Math.min(cols-1,(dx/scale)|0),px=x+dx;
+      if(px<0||px>=W)continue;
+      var ch=spr[r][c];
+      if(ch==='.'||CHARCOL[ch]===undefined)continue;
+      buf32[py*W+px]=PAL32[CHARCOL[ch]];
+    }
   }
 }
+function fitScale(s,maxW,preferred){
+  var sc=preferred;
+  while(sc>1&&textW(s,sc)>maxW)sc--;
+  return sc;
+}
+function gunScale(){
+  return Math.max(0.9,Math.min(W*0.26/21,H*0.34/20));
+}
+function gunBox(){
+  var gs=gunScale(),gw=Math.round(21*gs),gh=Math.round(20*gs);
+  return {label:'gun',x:Math.round(W/2-gw/2),y:H-gh,w:gw,h:gh};
+}
+/* layouts are cached per viewport size, rebuilt on resize only */
+var HUDL=null,MENUL=null;
+function layBox(list,label,x,y,w,h){
+  var b={label:label,x:Math.round(x),y:Math.round(y),
+    w:Math.round(w),h:Math.round(h)};
+  list.push(b);return b;
+}
+function computeLayouts(){
+  var boxes=[],compact=W<300,s=compact?1:2;
+  var barH=compact?23:16;
+  var hpW=textW('HP',s),healthW=textW('100',s),timerW=textW('00:00',s);
+  var countW=textW('0/7',s),killsW=textW('KILLS 00',s);
+  var L={compact:compact,s:s,barH:barH,boxes:boxes};
+  if(compact){
+    /* two rows: HP + timer, then shards + kills */
+    L.hpX=5;L.hpY=3;
+    L.barX=5+hpW+4;
+    L.barW=Math.round(clamp(W*0.3,34,64));
+    L.healthX=L.barX+L.barW+4;
+    L.timerX=W-5;L.timerY=3;
+    L.shardX=5;L.shardY=12;L.countX=5+10+3;L.countY=14;
+    L.killsX=L.countX+countW+10;L.killsY=14;
+  }else{
+    var barW=Math.round(clamp(W*0.17,44,80));
+    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+timerW+5;
+    if(need>W)barW=Math.max(30,barW-(need-W));
+    L.hpX=5;L.hpY=3;
+    L.barX=5+hpW+4;L.barW=barW;
+    L.healthX=L.barX+barW+4;
+    L.shardX=L.healthX+healthW+12;L.shardY=1;
+    L.countX=L.shardX+10+3;L.countY=3;
+    L.killsX=L.countX+countW+12;L.killsY=3;
+    L.timerX=W-5;L.timerY=3;
+  }
+  layBox(boxes,'topbar',0,0,W,barH);
+  layBox(boxes,'hp',L.hpX,L.hpY,hpW,5*s);
+  layBox(boxes,'hpbar',L.barX,compact?3:4,L.barW,compact?6:7);
+  layBox(boxes,'health',L.healthX,L.hpY,healthW,5*s);
+  layBox(boxes,'timer',L.timerX-timerW,L.timerY,timerW,5*s);
+  layBox(boxes,'shard',L.shardX,L.shardY,10,13);
+  layBox(boxes,'shardcount',L.countX,L.countY,countW,5*s);
+  layBox(boxes,'kills',L.killsX,L.killsY,killsW,5*s);
+  /* ammo top right, clear of the touch buttons at the bottom */
+  var ammoW=textW('RELOAD',s)+12,ammoH=5*s+7;
+  L.ammo=layBox(boxes,'ammo',W-ammoW,barH+1,ammoW,ammoH);
+  L.compassY=barH+3;
+  layBox(boxes,'compass',W/2-W*0.3,L.compassY,W*0.6,5);
+  L.mutedX=5;L.mutedY=barH+3;
+  layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',1),5);
+  L.toastScale=fitScale('FIND 7 BLOOD SHARDS',W-24,2);
+  var toastW=Math.min(W-12,textW('FIND 7 BLOOD SHARDS',L.toastScale)+12);
+  L.toastY=barH+ammoH+5;
+  layBox(boxes,'toast',W/2-toastW/2,L.toastY,toastW,5*L.toastScale+6);
+  /* win / death block, centred */
+  var eTitle=fitScale('SHARDS CLAIMED',W-16,3);
+  var eLine=fitScale('ALL 7 BLOOD SHARDS FOUND',W-16,2);
+  var eStats=fitScale('TIME 00:00  KILLS 00',W-16,2);
+  var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16,2);
+  var eTotal=5*eTitle+12+5*eLine+10+5*eStats+16+5*eRetry;
+  var eY=Math.max(barH+4,Math.round((H-eTotal)/2));
+  L.end={titleScale:eTitle,lineScale:eLine,statsScale:eStats,
+    retryScale:eRetry,titleY:eY,lineY:eY+5*eTitle+12,
+    statsY:eY+5*eTitle+12+5*eLine+10,
+    retryY:eY+5*eTitle+12+5*eLine+10+5*eStats+16};
+  layBox(boxes,'endtitle',W/2-textW('SHARDS CLAIMED',eTitle)/2,
+    L.end.titleY,textW('SHARDS CLAIMED',eTitle),5*eTitle);
+  layBox(boxes,'endline',W/2-textW('ALL 7 BLOOD SHARDS FOUND',eLine)/2,
+    L.end.lineY,textW('ALL 7 BLOOD SHARDS FOUND',eLine),5*eLine);
+  layBox(boxes,'endretry',W/2-textW('CLICK OR TAP TO RETRY',eRetry)/2,
+    L.end.retryY,textW('CLICK OR TAP TO RETRY',eRetry),5*eRetry);
+  HUDL=L;
+  /* menu block, centred, wraps by shrinking text first */
+  var mBoxes=[],short=H<160;
+  var panelW=Math.min(W-12,300),panelX=Math.round((W-panelW)/2);
+  var titleScale=fitScale('CRYSTAL VALE',panelW-16,short?3:(W<210?2:4));
+  var subScale=fitScale('FIND 7 BLOOD SHARDS',panelW-16,2);
+  var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,2);
+  var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
+    'SPACE JUMP - R RELOAD - M MUTE',
+    'TOUCH: LEFT STICK - DRAG TO LOOK'];
+  if(textW(controls[0],1)>panelW-12)
+    controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP',
+      'R RELOAD - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK'];
+  var iconScale=short?2:3,iconW=10*iconScale,iconH=13*iconScale;
+  var gap=H>260?10:(short?3:6);
+  var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+gap
+    +5*promptScale+gap+controls.length*9-4;
+  var startY=Math.max(6,Math.round((H-total)/2));
+  var M={boxes:mBoxes,panelX:panelX,panelW:panelW,
+    panelY:Math.max(2,startY-6),panelH:Math.min(H-4,total+12),
+    iconScale:iconScale,iconX:Math.round(W/2-iconW/2),iconY:startY,
+    titleScale:titleScale,subScale:subScale,promptScale:promptScale,
+    controls:controls,controlYs:[]};
+  var y=startY+iconH+gap;
+  M.titleY=y;y+=5*titleScale+gap;
+  M.ruleY=y;y+=2+gap;
+  M.subY=y;y+=5*subScale+4;
+  M.guardY=y;y+=5+gap;
+  M.promptY=y;y+=5*promptScale+gap;
+  for(var i=0;i<controls.length;i++){M.controlYs.push(y);y+=9;}
+  layBox(mBoxes,'menupanel',M.panelX,M.panelY,panelW,M.panelH);
+  layBox(mBoxes,'menuicon',M.iconX,M.iconY,iconW,iconH);
+  layBox(mBoxes,'menutitle',W/2-textW('CRYSTAL VALE',titleScale)/2,
+    M.titleY,textW('CRYSTAL VALE',titleScale),5*titleScale);
+  layBox(mBoxes,'menusub',W/2-textW('FIND 7 BLOOD SHARDS',subScale)/2,
+    M.subY,textW('FIND 7 BLOOD SHARDS',subScale),5*subScale);
+  layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',1)/2,
+    M.guardY,textW('GUARDED BY HELL BRUTES',1),5);
+  layBox(mBoxes,'menuprompt',W/2-textW('CLICK OR TAP TO START',promptScale)/2,
+    M.promptY,textW('CLICK OR TAP TO START',promptScale),5*promptScale);
+  for(var j=0;j<controls.length;j++)
+    layBox(mBoxes,'menucontrol'+j,W/2-textW(controls[j],1)/2,
+      M.controlYs[j],textW(controls[j],1),5);
+  MENUL=M;
+}
 function drawViewmodelAndHud(){
+  var L=HUDL,s=L.s;
   /* vignette over the world, under the HUD */
-  rectDither(0,0,W,12,0,0.4);rectDither(0,H-12,W,12,0,0.45);
-  rectDither(0,0,14,H,0,0.4);rectDither(W-14,0,14,H,0,0.4);
+  var vt=Math.round(clamp(Math.min(W,H)*0.055,5,14));
+  rectDither(0,0,W,vt,0,0.4);rectDither(0,H-vt,W,vt,0,0.45);
+  rectDither(0,0,vt,H,0,0.4);rectDither(W-vt,0,vt,H,0,0.4);
   /* gun viewmodel, bottom centre, bob + recoil */
-  var bobX=Math.sin(G.bob)*2,bobY2=Math.abs(Math.cos(G.bob))*2;
-  var gx=Math.round(W/2-12+bobX),gy=Math.round(H-60+bobY2+G.recoil*7);
-  if(G.reloadT>0)gy+=Math.sin((0.9-G.reloadT)/0.9*Math.PI)*12;
-  if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+9,gy-26,3);
-  drawSpriteFlat(GUN_SPR,gx,gy,3);
-  /* crosshair + hitmarker */
-  var cx=W/2,cy=HORIZON+8;
-  rect(cx-8,cy-1,6,3,0);rect(cx+3,cy-1,6,3,0);
-  rect(cx-1,cy-8,3,6,0);rect(cx-1,cy+3,3,6,0);
-  rect(cx-7,cy,5,1,14);rect(cx+3,cy,5,1,14);
-  rect(cx,cy-7,1,5,14);rect(cx,cy+3,1,5,14);
+  var gs=gunScale(),gw=Math.round(21*gs),gh=Math.round(20*gs);
+  var bobX=Math.sin(G.bob)*2*gs/3,bobY2=Math.abs(Math.cos(G.bob))*2*gs/3;
+  var gx=Math.round(W/2-gw/2+bobX);
+  var gy=Math.round(H-gh+bobY2+G.recoil*7*gs/3);
+  if(G.reloadT>0)gy+=Math.round(Math.sin((0.9-G.reloadT)/0.9*Math.PI)*12*gs/3);
+  if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+gw/2-13*gs/2,gy-8*gs,gs);
+  drawSpriteFlat(GUN_SPR,gx,gy,gs);
+  /* crosshair at screen centre + hitmarker */
+  var cx=Math.round(W/2),cy=Math.round(H/2);
+  var arm=Math.round(clamp(Math.min(W,H)*0.035,4,8));
+  var th=Math.max(1,Math.round(arm/4)),gap2=Math.round(arm*0.45);
+  rect(cx-gap2-arm,cy-th,arm,2*th+1,0);rect(cx+gap2+1,cy-th,arm,2*th+1,0);
+  rect(cx-th,cy-gap2-arm,2*th+1,arm,0);rect(cx-th,cy+gap2+1,2*th+1,arm,0);
+  rect(cx-gap2-arm+1,cy,arm-1,1,14);rect(cx+gap2+1,cy,arm-1,1,14);
+  rect(cx,cy-gap2-arm+1,1,arm-1,14);rect(cx,cy+gap2+1,1,arm-1,14);
   if(G.hitmark>0){
-    [[-8,-8],[6,-8],[-8,6],[6,6]].forEach(function(o){
-      rect(cx+o[0],cy+o[1],3,1,15);rect(cx+o[0]+(o[0]<0?0:2),cy+o[1]+(o[1]<0?1:-1),1,2,15);
+    var ho=arm+3;
+    [[-ho,-ho],[ho-2,-ho],[-ho,ho-2],[ho-2,ho-2]].forEach(function(o){
+      rect(cx+o[0],cy+o[1],3,1,15);
+      rect(cx+o[0]+(o[0]<0?0:2),cy+o[1]+(o[1]<0?1:-1),1,2,15);
     });
   }
   /* HUD top bar */
-  rect(0,0,W,15,0);rect(0,15,W,1,1);
-  drawText(5,3,'HP',2,3);
-  rect(24,4,54,7,9);
-  var hpW=Math.round(52*clamp(G.health,0,100)/100);
-  rect(25,5,hpW,5,G.health<=25&&Math.sin(G.time*8)>0?15:1);
-  drawText(84,3,String(Math.ceil(G.health)),2,3);
-  drawSpriteFlat(CRYSTAL_SPR,124,1,1);
-  drawText(138,3,G.got+'/7',2,3);
-  drawText(176,3,'KILLS '+G.kills,2,3);
-  drawText(315,3,fmtTime(G.timer),2,3,'r');
-  /* ammo bottom right */
+  rect(0,0,W,L.barH,0);rect(0,L.barH,W,1,1);
+  drawText(L.hpX,L.hpY,'HP',s,3);
+  var barY=L.compact?3:4,barH2=L.compact?6:7;
+  rect(L.barX,barY,L.barW,barH2,9);
+  var hpW=Math.round((L.barW-2)*clamp(G.health,0,100)/100);
+  rect(L.barX+1,barY+1,hpW,barH2-2,
+    G.health<=25&&Math.sin(G.time*8)>0?15:1);
+  drawText(L.healthX,L.hpY,String(Math.ceil(G.health)),s,3);
+  drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,1);
+  drawText(L.countX,L.countY,G.got+'/7',s,3);
+  drawText(L.killsX,L.killsY,'KILLS '+G.kills,s,3);
+  drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
+  /* ammo top right, clear of touch buttons */
   var ammoTxt=G.reloadT>0?'RELOAD':(G.ammo+'/'+G.mag);
-  rect(W-86,H-17,86,17,0);rect(W-86,H-17,86,1,1);
-  drawText(W-5,H-14,ammoTxt,2,G.ammo<=3&&G.reloadT<=0?1:14,'r');
-  if(G.muted)drawText(5,H-14,'MUTED',1,13);
+  rect(L.ammo.x,L.ammo.y,L.ammo.w,L.ammo.h,0);
+  rect(L.ammo.x,L.ammo.y+L.ammo.h-1,L.ammo.w,1,1);
+  drawText(W-6,L.ammo.y+3,ammoTxt,s,
+    G.ammo<=3&&G.reloadT<=0?1:14,'r');
+  if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
   /* compass strip: N/E/S/W ticks from snapped yaw */
   var dirs=['N','E','S','W'];
   for(var i=0;i<4;i++){
-    var da=Math.atan2(Math.sin(i*Math.PI/2-player.yaw),Math.cos(i*Math.PI/2-player.yaw));
-    if(Math.abs(da)<0.85)drawText(Math.round(W/2+da*90),17,dirs[i],1,i===0?14:3,'c');
+    var da=Math.atan2(Math.sin(i*Math.PI/2-player.yaw),
+      Math.cos(i*Math.PI/2-player.yaw));
+    if(Math.abs(da)<0.85){
+      var lx=clamp(W/2+da*W*0.36,10,Math.min(W-10,L.ammo.x-8));
+      drawText(Math.round(lx),L.compassY,dirs[i],1,i===0?14:3,'c');
+    }
   }
   if(G.toastT>0&&G.mode==='playing'){
-    rect(W/2-textW(G.toast,2)/2-6,28,textW(G.toast,2)+12,16,0);
-    rect(W/2-textW(G.toast,2)/2-6,43,textW(G.toast,2)+12,1,1);
-    drawText(W/2,32,G.toast,2,14,'c');
+    var ts=L.toastScale,tw=Math.min(W-12,textW(G.toast,ts)+12);
+    rect(W/2-tw/2,L.toastY,tw,5*ts+6,0);
+    rect(W/2-tw/2,L.toastY+5*ts+5,tw,1,1);
+    drawText(W/2,L.toastY+3,G.toast,ts,14,'c');
   }
   if(G.hurt>0){
-    var amt=clamp(G.hurt,0,0.45);
-    rectDither(0,0,W,10,1,amt);rectDither(0,H-10,W,10,1,amt);
-    rectDither(0,0,10,H,1,amt);rectDither(W-10,0,10,H,1,amt);
+    var amt=clamp(G.hurt,0,0.45),ht=Math.max(4,vt-2);
+    rectDither(0,0,W,ht,1,amt);rectDither(0,H-ht,W,ht,1,amt);
+    rectDither(0,0,ht,H,1,amt);rectDither(W-ht,0,ht,H,1,amt);
   }
   if(G.health<=25&&G.mode==='playing'&&Math.sin(G.time*6)>0)
     rectDither(0,0,W,4,1,0.6);
   if(G.mode==='won'||G.mode==='dead'){
+    var E=L.end;
     rectDither(0,0,W,H,0,0.62);
     if(G.mode==='won'){
-      drawText(W/2,52,'SHARDS CLAIMED',3,14,'c');
-      drawText(W/2,78,'ALL 7 BLOOD SHARDS FOUND',2,3,'c');
+      drawText(W/2,E.titleY,'SHARDS CLAIMED',E.titleScale,14,'c');
+      drawText(W/2,E.lineY,'ALL 7 BLOOD SHARDS FOUND',E.lineScale,3,'c');
     }else{
-      drawText(W/2,52,'YOU DIED',3,1,'c');
-      drawText(W/2,78,'SHARDS '+G.got+'/7',2,3,'c');
+      drawText(W/2,E.titleY,'YOU DIED',E.titleScale,1,'c');
+      drawText(W/2,E.lineY,'SHARDS '+G.got+'/7',E.lineScale,3,'c');
     }
-    drawText(W/2,98,'TIME '+fmtTime(G.timer)+'  KILLS '+G.kills,2,3,'c');
-    drawText(W/2,124,'CLICK OR TAP TO RETRY',2,Math.sin(G.time*4)>0?15:14,'c');
+    drawText(W/2,E.statsY,'TIME '+fmtTime(G.timer)+'  KILLS '+G.kills,
+      E.statsScale,3,'c');
+    drawText(W/2,E.retryY,'CLICK OR TAP TO RETRY',E.retryScale,
+      Math.sin(G.time*4)>0?15:14,'c');
   }
 }
 function drawMenu(){
+  var M=MENUL;
   rectDither(0,0,W,H,0,0.34);
-  rectDither(28,46,264,86,0,0.78);
-  rect(28,46,264,2,1);rect(28,130,264,2,1);
-  rectDither(38,136,244,38,0,0.7);
-  drawSpriteFlat(CRYSTAL_SPR,W/2-15,6,3);
-  drawText(W/2,54,'CRYSTAL VALE',4,13,'c');
-  rect(W/2-70,76,140,2,1);
-  drawText(W/2,84,'FIND 7 BLOOD SHARDS',2,14,'c');
-  drawText(W/2,98,'GUARDED BY HELL BRUTES',1,3,'c');
-  drawText(W/2,118,'CLICK OR TAP TO START',2,Math.sin(G.time*4)>0?15:14,'c');
-  drawText(W/2,138,'WASD MOVE - MOUSE LOOK - CLICK FIRE',1,3,'c');
-  drawText(W/2,148,'SPACE JUMP - R RELOAD - M MUTE',1,3,'c');
-  drawText(W/2,160,'TOUCH: LEFT STICK - DRAG TO LOOK',1,3,'c');
+  rect(M.panelX,M.panelY,M.panelW,M.panelH,0);
+  rect(M.panelX,M.panelY,M.panelW,2,1);
+  rect(M.panelX,M.panelY+M.panelH-2,M.panelW,2,1);
+  drawSpriteFlat(CRYSTAL_SPR,M.iconX,M.iconY,M.iconScale);
+  drawText(W/2,M.titleY,'CRYSTAL VALE',M.titleScale,14,'c');
+  rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2,1);
+  drawText(W/2,M.subY,'FIND 7 BLOOD SHARDS',M.subScale,14,'c');
+  drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',1,3,'c');
+  drawText(W/2,M.promptY,'CLICK OR TAP TO START',M.promptScale,
+    Math.sin(G.time*4)>0?15:14,'c');
+  for(var i=0;i<M.controls.length;i++)
+    drawText(W/2,M.controlYs[i],M.controls[i],1,3,'c');
 }
 
 /* ---------- input ---------- */
@@ -998,9 +1217,21 @@ document.addEventListener('touchmove',function(ev){
   if(ev.target===canvas)ev.preventDefault();
 },{passive:false});
 
+/* ---------- responsive viewport ---------- */
+var resizeTimer=0;
+function scheduleResize(){
+  if(resizeTimer)clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(function(){resizeTimer=0;resizeToWindow();},80);
+}
+window.addEventListener('resize',scheduleResize);
+window.addEventListener('orientationchange',scheduleResize);
+if(window.visualViewport&&window.visualViewport.addEventListener)
+  window.visualViewport.addEventListener('resize',scheduleResize);
+
 /* ---------- boot + loop ---------- */
 buildWorld();
 resetRun();
+resizeToWindow();
 G.mode='menu';
 var lastT=0;
 function frame(ts){
@@ -1014,7 +1245,12 @@ requestAnimationFrame(frame);
 window.CrystalVale={
   G:G,player:player,crystals:crystals,enemies:enemies,trees:trees,
   start:startGame,update:update,render:render,fire:fire,
-  keys:keys,heightAt:heightAt,buf32:buf32,W:W,H:H,
+  keys:keys,heightAt:heightAt,
+  get W(){return W;},get H(){return H;},get buf32(){return buf32;},
+  setViewport:function(w,h){return applyView(w,h);},
+  view:function(){return {W:W,H:H,aspect:ASPECT,hfovDeg:HFOV,focal:FOCAL,
+    horizon:HORIZON,canvasW:canvas.width,canvasH:canvas.height};},
+  layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
   state:function(){return {mode:G.mode,health:G.health,ammo:G.ammo,

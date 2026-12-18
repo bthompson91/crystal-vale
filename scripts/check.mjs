@@ -45,6 +45,13 @@ ok(!pal.some(c => c[2] > c[0] + 30), 'no blue sky in palette');
 ok(html.includes('gesturestart') && html.includes('gesturechange') &&
    html.includes('gestureend') && html.includes('dblclick') &&
    html.includes('lastTouchEnd'), 'gesture/dblclick/double-tap handlers present');
+ok(html.includes('100dvw') && html.includes('100dvh') &&
+   !html.includes('177.78vh'), 'canvas fills viewport, no letterbox CSS');
+ok(html.includes('safe-area-inset-right') &&
+   html.includes('safe-area-inset-bottom'),
+   'touch buttons respect safe-area insets');
+ok(html.includes('orientationchange') && html.includes('visualViewport'),
+   'resize + orientation handlers present');
 
 // 2. headless boot with stubbed DOM
 function makeEl() {
@@ -159,14 +166,80 @@ const ms = (Date.now() - t0) / 60;
 console.log('info - update+render ' + ms.toFixed(2) + ' ms/frame in node (VM CPU throttled; iPhone unverified)');
 ok(ms < 400, 'render loop completes in node');
 
-// 3. screenshot PNG (gameplay view from spawn, a few steps in)
-CV.start();
-CV.keys['w'] = true;
-for (let i = 0; i < 18; i++) CV.update(1 / 60);
+// 2b. responsive viewport: tall phone to 32:9 ultrawide
 CV.keys['w'] = false;
-CV.render();
-const SCALE = 3, PW = CV.W * SCALE, PH = CV.H * SCALE;
-function frameRaw() {
+CV.start();
+CV.G.health = 73; CV.G.got = 3; CV.G.kills = 2; CV.G.timer = 42;
+CV.teleport(120, 200);
+const stateBefore = CV.state();
+const aspects = [
+  ['9:19.5', 393, 852, 58, 64],
+  ['9:16', 360, 640, 60, 64],
+  ['1:1', 800, 800, 65, 71],
+  ['4:3', 1024, 768, 69, 75],
+  ['16:9', 1280, 720, 73, 77],
+  ['21:9', 2560, 1080, 84, 92],
+  ['32:9', 5120, 1440, 100, 105],
+];
+function boxesInside(boxes, W, H) {
+  return boxes.every(b => b.x >= 0 && b.y >= 0 &&
+    b.x + b.w <= W && b.y + b.h <= H);
+}
+function overlaps(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w &&
+         a.y < b.y + b.h && b.y < a.y + a.h;
+}
+for (const [name, vw, vh, fovLo, fovHi] of aspects) {
+  CV.setViewport(vw, vh);
+  const v = CV.view();
+  const want = vw / vh, got = v.W / v.H;
+  console.log('info - aspect ' + name + ' -> ' + v.W + 'x' + v.H +
+    ' hfov ' + v.hfovDeg.toFixed(1) + ' focal ' + v.focal.toFixed(0) +
+    ' horizon ' + v.horizon);
+  ok(Math.abs(got / want - 1) < 0.015,
+    name + ' internal aspect matches (' + v.W + 'x' + v.H + ')');
+  ok(v.W * v.H >= 50000 && v.W * v.H <= 64000,
+    name + ' pixel budget (' + (v.W * v.H) + ')');
+  ok(v.hfovDeg >= fovLo && v.hfovDeg <= fovHi,
+    name + ' hfov in range (' + v.hfovDeg.toFixed(1) + ')');
+  ok(v.canvasW === v.W && v.canvasH === v.H &&
+     CV.buf32.length === v.W * v.H, name + ' buffers match canvas');
+  ok(Math.abs(v.horizon / v.H - 0.46) < 0.02, name + ' horizon near middle');
+  const lay = CV.layout();
+  ok(boxesInside(lay.hud.boxes, v.W, v.H), name + ' HUD boxes inside frame');
+  ok(boxesInside(lay.menu.boxes, v.W, v.H), name + ' menu boxes inside frame');
+  ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
+  const key = lay.hud.boxes.filter(b =>
+    ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills',
+     'ammo', 'toast'].includes(b.label));
+  let clash = '';
+  for (let i = 0; i < key.length; i++)
+    for (let j = i + 1; j < key.length; j++)
+      if (overlaps(key[i], key[j])) clash = key[i].label + '/' + key[j].label;
+  ok(!clash, name + ' key HUD boxes do not overlap' + (clash ? ' (' + clash + ')' : ''));
+  CV.render();
+  const cols = new Set(CV.buf32).size;
+  ok(cols >= 10, name + ' frame varied colours (' + cols + ')');
+}
+const stateAfter = CV.state();
+ok(stateAfter.health === stateBefore.health &&
+   stateAfter.got === stateBefore.got &&
+   stateAfter.kills === stateBefore.kills &&
+   stateAfter.timer === stateBefore.timer &&
+   stateAfter.x === stateBefore.x && stateAfter.z === stateBefore.z &&
+   stateAfter.mode === 'playing',
+   'resize keeps health/shards/kills/timer/position');
+
+// 3. screenshot PNGs (gameplay view from spawn, a few steps in)
+function spawnView() {
+  CV.start();
+  CV.keys['w'] = true;
+  for (let i = 0; i < 18; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  CV.render();
+}
+function frameRaw(SCALE) {
+  const PW = CV.W * SCALE, PH = CV.H * SCALE;
   const raw = Buffer.alloc(PH * (1 + PW * 3));
   let o = 0;
   for (let y = 0; y < PH; y++) {
@@ -200,18 +273,32 @@ function chunk(type, data) {
   const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 }
-function writePng(name) {
+function writePng(name, SCALE = 3) {
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(PW, 0); ihdr.writeUInt32BE(PH, 4);
+  ihdr.writeUInt32BE(CV.W * SCALE, 0); ihdr.writeUInt32BE(CV.H * SCALE, 4);
   ihdr[8] = 8; ihdr[9] = 2;
   const png = Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(frameRaw())), chunk('IEND', Buffer.alloc(0)),
+    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(frameRaw(SCALE))), chunk('IEND', Buffer.alloc(0)),
   ]);
   mkdirSync(join(root, 'screenshots'), { recursive: true });
   writeFileSync(join(root, 'screenshots', name), png);
   console.log('info - wrote screenshots/' + name, png.length, 'bytes');
 }
+// tall phone gameplay + menu, ultrawide gameplay
+CV.setViewport(393, 852);
+spawnView();
+writePng('frame-hell-tall.png');
+CV.G.mode = 'menu';
+for (let i = 0; i < 30; i++) CV.update(1 / 60);
+CV.render();
+writePng('frame-hell-menu-tall.png');
+CV.setViewport(5120, 1440);
+spawnView();
+writePng('frame-hell-wide.png', 2);
+// back to 16:9 for the original shots
+CV.setViewport(1280, 720);
+spawnView();
 writePng('frame-hell.png');
 // start screen shot
 CV.G.mode = 'menu';

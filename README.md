@@ -8,7 +8,7 @@ Built on the principles of
 baked heightfield world, finite camera angles (yaw snapped to 128 steps),
 locked 16-colour palette with ordered dithering, and depth-buffer occlusion
 for billboard sprites. No external assets, no build step. Optional shader
-packs sit on top as a post layer, off by default (see Settings).
+packs sit on top as a post layer, on by default (see Settings).
 Sprites are hand-coded pixel maps in the source. The hell look is original
 art, no borrowed game assets.
 
@@ -20,7 +20,18 @@ Open `index.html`, or play the GitHub Pages build.
   Space to jump, R to reload, M to mute.
 - Touch: left stick to move, drag right side to look, FIRE and JUMP buttons.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
-- Collect all 7 blood shards. Brutes take 3 hits.
+- Collect all 7 blood shards. Brutes take 3 hits. The arrow at the
+  top of the HUD points toward the nearest remaining shard, with its
+  distance in metres. Up is ahead, down is behind you.
+- Every load is a new random valley: terrain, lava river, trees,
+  shards, brutes and health vials all move. The seed shows on the
+  menu. Add `?seed=1234` to the URL to replay that exact valley, or
+  tap NEW VALLEY (or press N on the menu and end screens) for another
+  one. Dying and retrying keeps the same valley.
+- Health lives on the enemies. Killing a brute drops a glowing orb
+  worth +12 HP, gone after 20 seconds. Three health vials (+25 HP)
+  sit in each valley and respawn 30 seconds after pickup. Each blood
+  shard also heals +20 HP. Full health leaves pickups in place.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
   orb aimed at where you stand, so keep strafing. Fans of three and
@@ -35,12 +46,12 @@ Open `index.html`, or play the GitHub Pages build.
   shader setting.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
 - Settings (FX button, Esc, or P) has three shader checkboxes, all
-  off by default, choices remembered on the device:
+  on by default, choices remembered on the device:
   Hell post FX (heat haze, glow, damage fringe, low-health vignette),
   Living sky and lava (smoke sky, flowing lava), and
   Portal menu and win (portal backdrop, shard shockwave).
   Opening settings pauses the game. With all three off the game is the
-  plain 2D canvas version and no WebGL context is created. If WebGL2
+  plain 2D canvas version. If WebGL2
   is unavailable or a shader fails to compile, the game falls back to
   plain canvas and the checkboxes disable with a note. HUD and menu
   text always draw on a crisp overlay above the shader pass.
@@ -61,7 +72,10 @@ Open `index.html`, or play the GitHub Pages build.
 - Horizontal FOV follows aspect too, about 61 degrees tall, 75 at
   16:9, 103 at 32:9, so portrait is not a tunnel and ultrawide does
   not fisheye. HUD, menu and gun scale with the frame.
-- Procedural 256x256 heightfield + colour map baked at load from a fixed seed.
+- Procedural 256x256 heightfield + colour map baked at load from the
+  valley seed. Shard, brute and health placement uses spread bands
+  with flattened dry pads, minimum separations, and a rebuilt A*
+  pathfinding cost grid per seed, so every valley is winnable.
 - Comanche-style voxel terrain, front to back per column. Billboard
   sprites depth-test against perpendicular terrain distance, use
   precomputed mip levels when distant, and dither out before the far

@@ -69,12 +69,12 @@
 <button id="gearBtn" type="button" aria-label="Settings">FX</button>
 <div id="settingsPanel" role="dialog" aria-label="Shader settings">
   <h2>SETTINGS</h2>
-  <p>Shader effects are optional. All off is the plain game.</p>
-  <label class="setRow"><input type="checkbox" id="setPost">
+  <p>Shader effects are on by default. Turn them off for the plain game.</p>
+  <label class="setRow"><input type="checkbox" id="setPost" checked>
     <span>Hell post FX<small>Heat haze, glow, damage fringe</small></span></label>
-  <label class="setRow"><input type="checkbox" id="setLiving">
+  <label class="setRow"><input type="checkbox" id="setLiving" checked>
     <span>Living sky and lava<small>Smoke sky, flowing lava</small></span></label>
-  <label class="setRow"><input type="checkbox" id="setPortal">
+  <label class="setRow"><input type="checkbox" id="setPortal" checked>
     <span>Portal menu and win<small>Portal backdrop, shard shockwave</small></span></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
   <button id="settingsClose" type="button">CLOSE</button>
@@ -88,7 +88,7 @@
    Principles borrowed from retro-3d-ridge: baked heightfield world,
    finite (128) camera angles, locked 16-colour palette, depth-buffer
    occlusion for billboards. No assets, hand-coded sprites. Optional
-   shader packs (settings, default off) post-process the frame only.
+   shader packs (settings, default on) post-process the frame only.
    Internal resolution adapts to the window aspect at a fixed pixel
    budget, so tall phones and ultrawide monitors fill the screen. */
 var W=320,H=180,FOCAL=210,HORIZON=83,HFOV=75,ASPECT=16/9,TANHALF=0.76;
@@ -176,8 +176,10 @@ allocBuffers();
 function mulberry(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
   var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
   return ((t^t>>>14)>>>0)/4294967296;};}
-var rng=mulberry(1337);
-function hash2(x,z){var h=Math.imul(x,374761393)+Math.imul(z,668265263);
+var rng=mulberry(1337),layoutRng=mulberry(1337),WORLD_SEED=1337;
+var NOISE_OX=0,NOISE_OZ=0,HASH_SALT=0,SPAWN_YAW=-0.42;
+function hash2(x,z){var h=Math.imul(x+NOISE_OX,374761393)+
+  Math.imul(z+NOISE_OZ,668265263)+HASH_SALT;
   h=Math.imul(h^h>>>13,1274126177);return ((h^h>>>16)>>>0)/4294967295;}
 function vnoise(x,z){var xi=Math.floor(x),zi=Math.floor(z),xf=x-xi,zf=z-zi;
   var u=xf*xf*(3-2*xf),v=zf*zf*(3-2*zf);
@@ -186,23 +188,99 @@ function vnoise(x,z){var xi=Math.floor(x),zi=Math.floor(z),xf=x-xi,zf=z-zi;
 function fbm(x,z){return vnoise(x,z)*0.55+vnoise(x*2.1+7,z*2.1+3)*0.3+vnoise(x*4.3+13,z*4.3+9)*0.15;}
 function clamp(v,a,b){return v<a?a:(v>b?b:v);}
 function smooth(a,b,v){var t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);}
-function riverX(z){return 128+38*Math.sin(z*0.045)+17*Math.sin(z*0.11+1.7);}
+var RIVER_C=128,RIVER_A1=38,RIVER_F1=0.045,RIVER_P1=0,
+  RIVER_A2=17,RIVER_F2=0.11,RIVER_P2=1.7;
+function riverX(z){return RIVER_C+RIVER_A1*Math.sin(z*RIVER_F1+RIVER_P1)+
+  RIVER_A2*Math.sin(z*RIVER_F2+RIVER_P2);}
 
-/* ---------- baked world ---------- */
+/* ---------- baked world, randomised per seed ----------
+   One seed drives terrain noise, lava river path, trees, shard,
+   brute and health placement. Same seed, same valley. Placement
+   bands spread shards along the valley, pads are flattened dry,
+   and the path grid is rebuilt so brutes can route every seed. */
 var heightMap=new Float32Array(MAP*MAP);
 var colorMap=new Uint8Array(MAP*MAP);
 function bankPoint(z,off){return {x:clamp(riverX(z)+off,14,MAP-15),z:z};}
-var SPAWN=bankPoint(222,13);
-var CRYSTAL_SPOTS=[bankPoint(196,-10),bankPoint(168,16),bankPoint(142,-18),
-  bankPoint(118,24),bankPoint(92,-13),bankPoint(66,18),bankPoint(40,-9)];
-var trees=[],crystals=[],enemies=[];
+var SPAWN={x:141,z:222};
+var CRYSTAL_SPOTS=[],ENEMY_SPOTS=[],HEALTH_SPOTS=[];
+var trees=[],crystals=[],enemies=[],healthPickups=[],healthDrops=[];
 function heightAt(x,z){
   x=clamp(x,0,MAP-1.001);z=clamp(z,0,MAP-1.001);
   var xi=x|0,zi=z|0,xf=x-xi,zf=z-zi,i=zi*MAP+xi;
   var a=heightMap[i],b=heightMap[i+1],c=heightMap[i+MAP],d=heightMap[i+MAP+1];
   return a+(b-a)*xf+(c-a)*zf+(a-b-c+d)*xf*zf;
 }
-function buildWorld(){
+function spotOk(x,z,avoid,minSep){
+  if(x<16||x>MAP-17||z<16||z>MAP-17)return false;
+  for(var i=0;i<avoid.length;i++){
+    var dx=x-avoid[i].x,dz=z-avoid[i].z;
+    if(dx*dx+dz*dz<minSep*minSep)return false;
+  }
+  return true;
+}
+function chooseSpot(zLo,zHi,offLo,offHi,avoid,minSep,side){
+  var best=null,bestScore=-1;
+  for(var t=0;t<90;t++){
+    var z=zLo+layoutRng()*(zHi-zLo);
+    var sd=side||(layoutRng()<0.5?-1:1);
+    var off=sd*(offLo+layoutRng()*(offHi-offLo));
+    var cand=bankPoint(z,off);
+    var score=1e9;
+    for(var i=0;i<avoid.length;i++){
+      var dx=cand.x-avoid[i].x,dz=cand.z-avoid[i].z;
+      score=Math.min(score,dx*dx+dz*dz);
+    }
+    if(score>bestScore){bestScore=score;best=cand;}
+    if(spotOk(cand.x,cand.z,avoid,minSep))return cand;
+  }
+  return best;
+}
+function buildWorld(seed){
+  WORLD_SEED=(seed===undefined?WORLD_SEED:seed)>>>0;
+  layoutRng=mulberry(WORLD_SEED^0x9e3779b9);
+  rng=mulberry(WORLD_SEED^0x85ebca6b);
+  NOISE_OX=(layoutRng()*997)|0;NOISE_OZ=(layoutRng()*991)|0;
+  HASH_SALT=(layoutRng()*4294967295)|0;
+  RIVER_C=120+layoutRng()*16;
+  RIVER_A1=27+layoutRng()*19;RIVER_F1=0.035+layoutRng()*0.02;
+  RIVER_P1=layoutRng()*6.283;
+  RIVER_A2=8+layoutRng()*14;RIVER_F2=0.08+layoutRng()*0.06;
+  RIVER_P2=layoutRng()*6.283;
+  var spawnSide=layoutRng()<0.5?-1:1;
+  var sp=bankPoint(214+layoutRng()*18,
+    spawnSide*(12+layoutRng()*7));
+  SPAWN.x=sp.x;SPAWN.z=sp.z;
+  CRYSTAL_SPOTS.length=0;
+  for(var k=0;k<7;k++){
+    var zHi=206-k*24,zLo=zHi-18;
+    var side=k===0?spawnSide:((k%2)?-spawnSide:spawnSide);
+    if(k>1&&layoutRng()<0.3)side=-side;
+    var avoid=[SPAWN].concat(CRYSTAL_SPOTS);
+    CRYSTAL_SPOTS.push(chooseSpot(zLo,zHi,k===0?9:10,k===0?17:28,
+      avoid,k===0?24:25,side));
+  }
+  ENEMY_SPOTS.length=0;
+  for(k=1;k<7;k++){
+    var cs=CRYSTAL_SPOTS[k],placed=null;
+    for(var t=0;t<60&&!placed;t++){
+      var ang=layoutRng()*6.283,dist=7+layoutRng()*4;
+      var ex=clamp(cs.x+Math.sin(ang)*dist,16,MAP-17);
+      var ez=clamp(cs.z+Math.cos(ang)*dist,16,MAP-17);
+      if(spotOk(ex,ez,[SPAWN],20)&&
+         spotOk(ex,ez,CRYSTAL_SPOTS,5)&&
+         spotOk(ex,ez,ENEMY_SPOTS,13))placed={x:ex,z:ez};
+    }
+    ENEMY_SPOTS.push(placed||{x:clamp(cs.x+8,16,MAP-17),z:cs.z+5});
+  }
+  ENEMY_SPOTS.push(chooseSpot(145,165,9,22,
+    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
+  ENEMY_SPOTS.push(chooseSpot(68,90,9,22,
+    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
+  HEALTH_SPOTS.length=0;
+  [[168,188],[104,124],[42,62]].forEach(function(band){
+    HEALTH_SPOTS.push(chooseSpot(band[0],band[1],10,26,
+      [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS,HEALTH_SPOTS),13,0));
+  });
   var x,z,i;
   for(z=0;z<MAP;z++)for(x=0;x<MAP;x++){
     var dRiver=Math.abs(x-riverX(z));
@@ -216,26 +294,36 @@ function buildWorld(){
     h+=ridge*ridge*21+ridge*fbm(x*0.05+57,z*0.05)*6;
     heightMap[z*MAP+x]=h;
   }
-  /* flatten spawn / crystal / enemy spots so they are reachable */
-  var spots=[SPAWN].concat(CRYSTAL_SPOTS);
-  CRYSTAL_SPOTS.forEach(function(s,k){spots.push({x:s.x+(k%2?6:-6),z:s.z+5});});
+  /* flatten spawn / shard / brute / health pads, always dry */
+  var spots=[SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS,HEALTH_SPOTS);
+  var baseSpawn=clamp(heightAt(SPAWN.x,SPAWN.z),WATER+0.85,8.5);
+  var baseFirst=clamp(heightAt(CRYSTAL_SPOTS[0].x,CRYSTAL_SPOTS[0].z),
+    WATER+0.85,8.5);
+  for(var ci3=1;ci3<4;ci3++){
+    var ct=ci3/4;
+    spots.push({x:SPAWN.x+(CRYSTAL_SPOTS[0].x-SPAWN.x)*ct,
+      z:SPAWN.z+(CRYSTAL_SPOTS[0].z-SPAWN.z)*ct,
+      base:baseSpawn+(baseFirst-baseSpawn)*ct});
+  }
   spots.forEach(function(s){
-    var base=heightAt(s.x,s.z);
+    var base=s.base!==undefined?s.base:
+      clamp(heightAt(s.x,s.z),WATER+0.85,8.5);
     for(var dz=-6;dz<=6;dz++)for(var dx=-6;dx<=6;dx++){
       var px=Math.round(s.x+dx),pz=Math.round(s.z+dz);
       if(px<1||pz<1||px>=MAP-1||pz>=MAP-1)continue;
-      var d=Math.sqrt(dx*dx+dz*dz),t=smooth(6,2,d)*0.85;
-      i=pz*MAP+px;heightMap[i]=heightMap[i]*(1-t)+base*t;
+      var d=Math.sqrt(dx*dx+dz*dz),tt=smooth(6,2,d)*0.9;
+      i=pz*MAP+px;heightMap[i]=heightMap[i]*(1-tt)+base*tt;
     }
   });
   for(z=0;z<MAP;z++)for(x=0;x<MAP;x++){
     i=z*MAP+x;var hh=heightMap[i];
-    var slope=Math.abs(heightMap[i+ (x<MAP-1?1:0)]-hh)+Math.abs(heightMap[i+(z<MAP-1?MAP:0)]-hh);
+    var slope=Math.abs(heightMap[i+(x<MAP-1?1:0)]-hh)+
+      Math.abs(heightMap[i+(z<MAP-1?MAP:0)]-hh);
     var n=fbm(x*0.11+71,z*0.11);
     var c;
     if(hh<WATER)c=n>0.62?9:2; /* lava flow, dark crust patches */
     else if(slope>0.8&&hh<WATER+2.2)c=n>0.45?9:5;
-    else if(hh<WATER+0.95)c=n>0.78?13:(n>0.45?8:4); /* scorched bank, glowing cracks */
+    else if(hh<WATER+0.95)c=n>0.78?13:(n>0.45?8:4);
     else if(hh>15)c=n>0.5?11:10;
     else if(hh>11.5||slope>1.25)c=n>0.55?10:9;
     else if(n>0.74)c=8;
@@ -243,40 +331,58 @@ function buildWorld(){
     else c=n>0.62?7:(n>0.34?6:5);
     colorMap[i]=c;
   }
-  /* trees: orchard clusters + scatter, rejection sampled */
+  /* dead trees: clusters near shards + scatter, rejection sampled */
   trees.length=0;
-  var clusters=[bankPoint(205,-20),bankPoint(180,24),bankPoint(150,-30),
-    bankPoint(120,34),bankPoint(88,-26),bankPoint(58,28),bankPoint(36,-22)];
+  var clusters=CRYSTAL_SPOTS.map(function(s){
+    return {x:clamp(s.x+(layoutRng()-0.5)*36,14,MAP-15),
+      z:clamp(s.z+(layoutRng()-0.5)*30,14,MAP-15)};
+  });
   var tries=0;
-  while(trees.length<135&&tries<4000){
+  while(trees.length<135&&tries<5000){
     tries++;
     var px,pz;
-    if(rng()<0.62){var cl=clusters[(rng()*clusters.length)|0];
-      px=cl.x+(rng()-0.5)*34;pz=cl.z+(rng()-0.5)*34;}
-    else{px=12+rng()*(MAP-24);pz=12+rng()*(MAP-24);}
+    if(layoutRng()<0.62){var cl=clusters[(layoutRng()*clusters.length)|0];
+      px=cl.x+(layoutRng()-0.5)*34;pz=cl.z+(layoutRng()-0.5)*34;}
+    else{px=12+layoutRng()*(MAP-24);pz=12+layoutRng()*(MAP-24);}
     var ph=heightAt(px,pz);
     if(ph<WATER+0.5||ph>11)continue;
     if(Math.abs(px-riverX(pz))<7.5)continue;
-    var dxs=px-SPAWN.x,dzs=pz-SPAWN.z;
-    if(dxs*dxs+dzs*dzs<90)continue;
-    var bad=false;
-    for(var k=0;k<CRYSTAL_SPOTS.length;k++){
-      var dxc=px-CRYSTAL_SPOTS[k].x,dzc=pz-CRYSTAL_SPOTS[k].z;
-      if(dxc*dxc+dzc*dzc<36){bad=true;break;}
-    }
-    if(bad)continue;
-    trees.push({x:px,z:pz,y:ph,s:0.85+rng()*0.55});
+    if(!spotOk(px,pz,[SPAWN],10))continue;
+    if(!spotOk(px,pz,CRYSTAL_SPOTS,7))continue;
+    if(!spotOk(px,pz,HEALTH_SPOTS,6))continue;
+    if(!spotOk(px,pz,ENEMY_SPOTS,5))continue;
+    trees.push({x:px,z:pz,y:ph,s:0.85+layoutRng()*0.55});
   }
-  crystals=CRYSTAL_SPOTS.map(function(s){return {x:s.x,z:s.z,y:heightAt(s.x,s.z),taken:false};});
-  enemies=[];
-  CRYSTAL_SPOTS.forEach(function(s,k){
-    if(k===0)return; /* first shard is a free signpost */
-    enemies.push(makeEnemy(s.x+(k%2?6:-6),s.z+5));
+  crystals.length=0;
+  CRYSTAL_SPOTS.forEach(function(s){
+    crystals.push({x:s.x,z:s.z,y:heightAt(s.x,s.z),taken:false});
   });
-  enemies.push(makeEnemy(bankPoint(150,10).x,150));
-  enemies.push(makeEnemy(bankPoint(78,-11).x,78));
-  enemies.forEach(function(e,i){e.id=i;initEnemy(e);});
+  enemies.length=0;
+  ENEMY_SPOTS.forEach(function(s){enemies.push(makeEnemy(s.x,s.z));});
+  enemies.forEach(function(e2,idx){e2.id=idx;initEnemy(e2);});
+  healthPickups.length=0;
+  HEALTH_SPOTS.forEach(function(s){
+    healthPickups.push({x:s.x,z:s.z,y:heightAt(s.x,s.z),
+      active:true,respawnT:0,amount:25});
+  });
+  healthDrops.length=0;
+  SPAWN_YAW=Math.atan2(CRYSTAL_SPOTS[0].x-SPAWN.x,
+    -(CRYSTAL_SPOTS[0].z-SPAWN.z));
   buildPathGrid();
+  return WORLD_SEED;
+}
+function parseSeedParam(search){
+  if(!search)return null;
+  var m=String(search).match(/[?&]seed=(-?\d+)/);
+  return m?(parseInt(m[1],10)>>>0):null;
+}
+function initialSeed(){
+  try{
+    var q=window.location&&window.location.search;
+    var sd=parseSeedParam(q);
+    if(sd!==null)return sd;
+  }catch(e){}
+  return 1000+Math.floor(Math.random()*899000);
 }
 function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
   flash:0,cool:0,phase:rng()*6.28,id:0};}
@@ -372,6 +478,24 @@ var FIRE_SPR=[ /* imp fireball, bright core, plain-renderer readable */
 "oahhhao",
 ".oaaaao",
 "..ooo.."];
+var ORB_SPR=[ /* brute health drop, glowing orb */
+"..aaa..",
+".ahhha.",
+"ahsssha",
+"ahsdsha",
+"ahsssha",
+".ahhha.",
+"..aaa.."];
+var HEALTH_SPR=[ /* health vial, red cross on bone */
+"...kkk...",
+"..ksssk..",
+".kkssskk.",
+".kssdssk.",
+".ksdddsk.",
+".kssdssk.",
+".kssdssk.",
+".kkssskk.",
+"..kkkkk.."];
 var GLOW_SPR=[ /* windup claw glow */
 ".aaa.",
 "ahhha",
@@ -471,19 +595,49 @@ var firing=false,jumpHeld=false;
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
-  player.yawRaw=-0.42;player.yaw=snappedYaw(); /* face lava + first shard */
+  player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;
   crystals.forEach(function(c){c.taken=false;});
   enemies.forEach(function(e){initEnemy(e);});
+  healthDrops.length=0;
+  healthPickups.forEach(function(h){h.active=true;h.respawnT=0;
+    h.y=heightAt(h.x,h.z);});
   fireballs.length=0;
   particles.length=0;
 }
 function startGame(){
   if(typeof settingsOpen!=='undefined'&&settingsOpen)return;
   resetRun();G.mode='playing';initAudio();
+  syncNewValleyBtn();
   showToast('FIND 7 BLOOD SHARDS');
+}
+function syncNewValleyBtn(){ /* canvas button, drawn per mode */ }
+function newValleyHit(clientX,clientY){
+  if(typeof settingsOpen!=='undefined'&&settingsOpen)return false;
+  var box=null;
+  if(G.mode==='menu'&&MENUL)box=MENUL.newBox;
+  else if((G.mode==='won'||G.mode==='dead')&&HUDL)box=HUDL.endNewBox;
+  if(!box)return false;
+  var px=clientX/Math.max(1,window.innerWidth)*W;
+  var py=clientY/Math.max(1,window.innerHeight)*H;
+  return px>=box.x&&px<=box.x+box.w&&py>=box.y&&py<=box.y+box.h;
+}
+function newValley(seed){
+  if(seed===undefined||seed===null){
+    do{seed=1000+Math.floor(Math.random()*899000);}
+    while(seed===WORLD_SEED);
+  }
+  buildWorld(seed>>>0);
+  resetRun();
+  G.mode='menu';G.paused=false;
+  syncNewValleyBtn();
+  try{
+    if(window.history&&window.history.replaceState)
+      window.history.replaceState(null,'','?seed='+WORLD_SEED);
+  }catch(e){}
+  return WORLD_SEED;
 }
 function showToast(s){G.toast=s;G.toastT=2.6;}
 
@@ -514,6 +668,7 @@ function sfx(name){
   else if(name==='kill'){beep(160,38,0.3,'sawtooth',0.08);}
   else if(name==='pickup'){beep(392,392,0.1,'square',0.06);
     setTimeout(function(){beep(587,587,0.14,'square',0.06);},80);}
+  else if(name==='heal'){beep(330,660,0.16,'sine',0.07);}
   else if(name==='hurt')beep(110,45,0.2,'sawtooth',0.09);
   else if(name==='lava')beep(90,50,0.09,'sawtooth',0.05);
   else if(name==='windup')beep(180,520,0.32,'sine',0.035);
@@ -598,6 +753,8 @@ function fire(){
     spawnParticles(best.x,by,best.z,1,8,4);
     if(best.hp<=0){
       best.alive=false;G.kills++;sfx('kill');
+      healthDrops.push({x:best.x,z:best.z,
+        y:heightAt(best.x,best.z),t:0,amount:12});
       spawnParticles(best.x,by,best.z,13,20,6);
       spawnParticles(best.x,by,best.z,1,10,5);
       showToast('BRUTE DOWN');
@@ -618,6 +775,7 @@ function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
   G.health-=n;G.hurt=0.45;if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
+    syncNewValleyBtn();
     if(document.exitPointerLock)document.exitPointerLock();}
 }
 /* ---------- update ---------- */
@@ -1092,17 +1250,49 @@ function update(dt){
     var dx=c.x-player.x,dz=c.z-player.z;
     if(dx*dx+dz*dz<2.9){
       c.taken=true;G.got++;G.shock=0;sfx('pickup');
-      G.health=Math.min(100,G.health+15);
+      G.health=Math.min(100,G.health+20);
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
       spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
       if(G.got>=7){
-        G.mode='won';sfx('win');
+        G.mode='won';sfx('win');syncNewValleyBtn();
         if(document.exitPointerLock)document.exitPointerLock();
       }else showToast('SHARD '+G.got+'/7');
     }
   });
+  updateHealth(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
   updateParticles(dt);
+}
+/* health lives on enemies: brute orbs +12, valley vials +25,
+   shards +20. Full health leaves pickups where they are. */
+function healPlayer(amount,label){
+  if(G.health>=100)return false;
+  G.health=Math.min(100,G.health+amount);
+  sfx('heal');
+  showToast(label);
+  spawnParticles(player.x,heightAt(player.x,player.z)+1.2,player.z,15,10,3);
+  return true;
+}
+function updateHealth(dt){
+  for(var i=healthDrops.length-1;i>=0;i--){
+    var d=healthDrops[i];
+    d.t+=dt;
+    if(d.t>=20){healthDrops.splice(i,1);continue;}
+    var dx=d.x-player.x,dz=d.z-player.z;
+    if(dx*dx+dz*dz<2.9&&healPlayer(d.amount,'+12 HP'))
+      healthDrops.splice(i,1);
+  }
+  healthPickups.forEach(function(h){
+    if(!h.active){
+      h.respawnT-=dt;
+      if(h.respawnT<=0)h.active=true;
+      return;
+    }
+    var dx=h.x-player.x,dz=h.z-player.z;
+    if(dx*dx+dz*dz<2.9&&healPlayer(h.amount,'+25 HP')){
+      h.active=false;h.respawnT=30;
+    }
+  });
 }
 function updateParticles(dt){
   for(var i=particles.length-1;i>=0;i--){
@@ -1115,7 +1305,7 @@ function updateParticles(dt){
   }
 }
 /* ---------- renderer ---------- */
-var BB_MAX=220;
+var BB_MAX=280;
 var bbX=new Float32Array(BB_MAX),bbZ=new Float32Array(BB_MAX),
     bbY=new Float32Array(BB_MAX),bbW=new Float32Array(BB_MAX),
     bbH=new Float32Array(BB_MAX),bbD=new Float32Array(BB_MAX),
@@ -1199,7 +1389,7 @@ function render(){
   if(G.mode==='menu'){
     camX=SPAWN.x;camZ=SPAWN.z;
     camY=heightAt(camX,camZ)+3.4;
-    yaw=Math.round(G.menuYaw/YAW_STEP)*YAW_STEP-0.42;
+    yaw=Math.round(G.menuYaw/YAW_STEP)*YAW_STEP+SPAWN_YAW;
   }else{
     camX=player.x;camZ=player.z;
     var bobY=(G.mode==='playing')?Math.sin(G.bob*2)*0.05:0;
@@ -1344,6 +1534,20 @@ function render(){
     var fSize=fb.sniper?1.15:0.95;
     pushBB(fb.x,fb.z,fb.y-fSize/2,fSize,fSize,3,0,200+i,0);
   }
+  for(i=0;i<healthDrops.length;i++){
+    var hd=healthDrops[i];
+    /* blink warning in the last 3 seconds before despawn */
+    if(hd.t>17&&Math.sin(G.time*14)>0)continue;
+    var hBob=Math.sin(G.time*3.2+i*1.7)*0.16;
+    var hPulse=1+Math.sin(G.time*5+i)*0.1;
+    pushBB(hd.x,hd.z,hd.y+0.4+hBob,0.75*hPulse,0.75*hPulse,5,0,300+i,0);
+  }
+  for(i=0;i<healthPickups.length;i++){
+    var hp2=healthPickups[i];
+    if(!hp2.active)continue;
+    var pBob=Math.sin(G.time*2.6+i*2.1)*0.14;
+    pushBB(hp2.x,hp2.z,hp2.y+0.3+pBob,0.9,1.05,6,0,320+i,0);
+  }
   /* reinitialise the index permutation every frame. Truncating last
      frame's sorted list when n drops keeps stale slots and drops
      current ones: whole items flicker in and out at any distance. */
@@ -1360,10 +1564,11 @@ function render(){
     var baseScreenY=HORIZON-(bbY[j]-camY)*FOCAL/fwd;
     var spr=bbType[j]===0?TREE_SPR:(bbType[j]===1?CRYSTAL_SPR:
       (bbType[j]===3?FIRE_SPR:(bbType[j]===4?GLOW_SPR:
-      ((G.time*6+bbPhase[j])%2<1?SENT_A:SENT_B))));
+      (bbType[j]===5?ORB_SPR:(bbType[j]===6?HEALTH_SPR:
+      ((G.time*6+bbPhase[j])%2<1?SENT_A:SENT_B))))));
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
       bbFlash[j]===2?14:(bbFlash[j]?15:-1),
-      bbType[j]===1?115:100);
+      (bbType[j]===1||bbType[j]>=5)?115:100);
     if(bbType[j]===1&&fwd<70){
       /* blood shard glow sparkle */
       var gy=Math.round(baseScreenY-dh-3*FOCAL/210-Math.sin(G.time*5+bbId[j])*2);
@@ -1483,48 +1688,62 @@ function computeLayouts(){
   /* ammo top right, clear of the touch buttons at the bottom */
   var ammoW=textW('RELOAD',s)+12,ammoH=5*s+7;
   L.ammo=layBox(boxes,'ammo',W-ammoW,barH+1,ammoW,ammoH);
-  L.compassY=barH+3;
-  layBox(boxes,'compass',W/2-W*0.3,L.compassY,W*0.6,5);
+  L.arrowY=barH+2;
+  layBox(boxes,'shardarrow',W/2-41,L.arrowY,82,15);
   L.mutedX=5;L.mutedY=barH+3;
   layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',1),5);
   L.toastScale=fitScale('FIND 7 BLOOD SHARDS',W-24,2);
   var toastW=Math.min(W-12,textW('FIND 7 BLOOD SHARDS',L.toastScale)+12);
-  L.toastY=barH+ammoH+5;
+  L.toastY=barH+ammoH+7;
   layBox(boxes,'toast',W/2-toastW/2,L.toastY,toastW,5*L.toastScale+6);
   /* win / death block, centred */
-  var eTitle=fitScale('SHARDS CLAIMED',W-16,3);
-  var eLine=fitScale('ALL 7 BLOOD SHARDS FOUND',W-16,2);
-  var eStats=fitScale('TIME 00:00  KILLS 00',W-16,2);
-  var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16,2);
-  var eTotal=5*eTitle+12+5*eLine+10+5*eStats+16+5*eRetry;
+  var eShort=H<160;
+  var eTitle=fitScale('SHARDS CLAIMED',W-16,eShort?2:3);
+  var eLine=fitScale('ALL 7 BLOOD SHARDS FOUND',W-16,eShort?1:2);
+  var eStats=fitScale('TIME 00:00 KILLS 00 SEED 000000',W-16,eShort?1:2);
+  var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16,eShort?1:2);
+  var eG1=eShort?6:12,eG2=eShort?5:10,eG3=eShort?8:16,eBtn=eShort?18:22;
+  var eTotal=5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6+eBtn;
   var eY=Math.max(barH+4,Math.round((H-eTotal)/2));
   L.end={titleScale:eTitle,lineScale:eLine,statsScale:eStats,
-    retryScale:eRetry,titleY:eY,lineY:eY+5*eTitle+12,
-    statsY:eY+5*eTitle+12+5*eLine+10,
-    retryY:eY+5*eTitle+12+5*eLine+10+5*eStats+16};
+    retryScale:eRetry,titleY:eY,lineY:eY+5*eTitle+eG1,
+    statsY:eY+5*eTitle+eG1+5*eLine+eG2,
+    retryY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3,
+    newY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6,
+    btnH:eBtn};
   layBox(boxes,'endtitle',W/2-textW('SHARDS CLAIMED',eTitle)/2,
     L.end.titleY,textW('SHARDS CLAIMED',eTitle),5*eTitle);
   layBox(boxes,'endline',W/2-textW('ALL 7 BLOOD SHARDS FOUND',eLine)/2,
     L.end.lineY,textW('ALL 7 BLOOD SHARDS FOUND',eLine),5*eLine);
   layBox(boxes,'endretry',W/2-textW('CLICK OR TAP TO RETRY',eRetry)/2,
     L.end.retryY,textW('CLICK OR TAP TO RETRY',eRetry),5*eRetry);
+  L.endNewBox=layBox(boxes,'endnewvalley',
+    W/2-(textW('NEW VALLEY',2)+20)/2,L.end.newY,
+    textW('NEW VALLEY',2)+20,L.end.btnH);
   HUDL=L;
   /* menu block, centred, wraps by shrinking text first */
   var mBoxes=[],short=H<160;
   var panelW=Math.min(W-12,300),panelX=Math.round((W-panelW)/2);
-  var titleScale=fitScale('CRYSTAL VALE',panelW-16,short?3:(W<210?2:4));
-  var subScale=fitScale('FIND 7 BLOOD SHARDS',panelW-16,2);
-  var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,2);
+  var med=H<230;
+  var titleScale=fitScale('CRYSTAL VALE',panelW-16,
+    short?2:(W<210?2:(med?3:4)));
+  var subScale=fitScale('FIND 7 BLOOD SHARDS',panelW-16,short?1:2);
+  var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
     'SPACE JUMP - R RELOAD - M MUTE',
-    'TOUCH: LEFT STICK - DRAG TO LOOK'];
+    'TOUCH: LEFT STICK - DRAG TO LOOK',
+    'KILL BRUTES FOR HEALTH - N NEW VALLEY'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP',
-      'R RELOAD - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK'];
-  var iconScale=short?2:3,iconW=10*iconScale,iconH=13*iconScale;
-  var gap=H>260?10:(short?3:6);
-  var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+gap
-    +5*promptScale+gap+controls.length*9-4;
+      'R RELOAD - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
+      'KILL BRUTES FOR HEALTH','N NEW VALLEY'];
+  if(short)
+    controls=['WASD OR TOUCH MOVE - CLICK FIRE',
+      'KILL BRUTES FOR HEALTH - N NEW VALLEY'];
+  var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
+  var gap=H>260?10:((short||med)?4:6);
+  var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
+    +5*promptScale+gap+controls.length*9-4+gap+(short?18:22);
   var startY=Math.max(6,Math.round((H-total)/2));
   var M={boxes:mBoxes,panelX:panelX,panelW:panelW,
     panelY:Math.max(2,startY-6),panelH:Math.min(H-4,total+12),
@@ -1535,9 +1754,11 @@ function computeLayouts(){
   M.titleY=y;y+=5*titleScale+gap;
   M.ruleY=y;y+=2+gap;
   M.subY=y;y+=5*subScale+4;
-  M.guardY=y;y+=5+gap;
+  M.guardY=y;y+=5+4;
+  M.seedY=y;y+=5+gap;
   M.promptY=y;y+=5*promptScale+gap;
   for(var i=0;i<controls.length;i++){M.controlYs.push(y);y+=9;}
+  M.newY=y-4+gap;
   layBox(mBoxes,'menupanel',M.panelX,M.panelY,panelW,M.panelH);
   layBox(mBoxes,'menuicon',M.iconX,M.iconY,iconW,iconH);
   layBox(mBoxes,'menutitle',W/2-textW('CRYSTAL VALE',titleScale)/2,
@@ -1546,12 +1767,67 @@ function computeLayouts(){
     M.subY,textW('FIND 7 BLOOD SHARDS',subScale),5*subScale);
   layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',1)/2,
     M.guardY,textW('GUARDED BY HELL BRUTES',1),5);
+  layBox(mBoxes,'menuseed',W/2-textW('SEED 000000',1)/2,
+    M.seedY,textW('SEED 000000',1),5);
   layBox(mBoxes,'menuprompt',W/2-textW('CLICK OR TAP TO START',promptScale)/2,
     M.promptY,textW('CLICK OR TAP TO START',promptScale),5*promptScale);
   for(var j=0;j<controls.length;j++)
     layBox(mBoxes,'menucontrol'+j,W/2-textW(controls[j],1)/2,
       M.controlYs[j],textW(controls[j],1),5);
+  M.newBox=layBox(mBoxes,'menunewvalley',
+    W/2-(textW('NEW VALLEY',2)+20)/2,M.newY,
+    textW('NEW VALLEY',2)+20,short?18:22);
   MENUL=M;
+}
+/* shard arrow: nearest uncollected shard, relative to facing.
+   Up = ahead, right = right, down = behind. 8 pixel directions. */
+function nearestShard(){
+  var best=null,bestD=1e18;
+  for(var i=0;i<crystals.length;i++){
+    var c=crystals[i];
+    if(c.taken)continue;
+    var dx=c.x-player.x,dz=c.z-player.z;
+    var d2=dx*dx+dz*dz;
+    if(d2<bestD){bestD=d2;best=c;}
+  }
+  return best?{c:best,dist:Math.sqrt(bestD)}:null;
+}
+function shardArrowInfo(){
+  var n=nearestShard();
+  if(!n)return null;
+  var targetYaw=Math.atan2(n.c.x-player.x,-(n.c.z-player.z));
+  var rel=Math.atan2(Math.sin(targetYaw-player.yaw),
+    Math.cos(targetYaw-player.yaw));
+  var dir8=((Math.round(rel/(Math.PI/4))%8)+8)%8;
+  return {dist:n.dist,rel:rel,dir8:dir8,x:n.c.x,z:n.c.z};
+}
+function drawShardArrow(L){
+  if(G.mode!=='playing')return;
+  var info=shardArrowInfo();
+  if(!info)return;
+  var distTxt=Math.round(info.dist)+'M';
+  var boxW=38+textW(distTxt,1)+8;
+  var bx=Math.round(W/2-boxW/2),by=L.arrowY;
+  rect(bx,by,boxW,15,0);
+  rect(bx,by+14,boxW,1,1);
+  var cx=bx+11,cy=by+7;
+  var q=info.dir8*Math.PI/4;
+  var vx=Math.sin(q),vy=-Math.cos(q);
+  var close=info.dist<16;
+  var col=close&&(Math.sin(G.time*8)>0)?15:14;
+  var len=close?7:6;
+  for(var t=-len+2;t<=len;t++){
+    rect(cx+vx*t-1,cy+vy*t-1,2,2,col);
+  }
+  /* arrow head: two barbs back from the tip */
+  var tipX=cx+vx*len,tipY=cy+vy*len;
+  [-2.5,2.5].forEach(function(off){
+    var a=q+Math.PI+off*0.28;
+    for(var t2=0;t2<=4;t2++)
+      rect(tipX+Math.sin(a)*t2-1,tipY-Math.cos(a)*t2-1,2,2,col);
+  });
+  drawSpriteFlat(CRYSTAL_SPR,bx+boxW-textW(distTxt,1)-16,by+2,1);
+  drawText(bx+boxW-4,by+5,distTxt,1,close?15:3,'r');
 }
 function drawViewmodelAndHud(){
   var L=HUDL,s=L.s;
@@ -1604,16 +1880,7 @@ function drawViewmodelAndHud(){
   drawText(W-6,L.ammo.y+3,ammoTxt,s,
     G.ammo<=3&&G.reloadT<=0?1:14,'r');
   if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
-  /* compass strip: N/E/S/W ticks from snapped yaw */
-  var dirs=['N','E','S','W'];
-  for(var i=0;i<4;i++){
-    var da=Math.atan2(Math.sin(i*Math.PI/2-player.yaw),
-      Math.cos(i*Math.PI/2-player.yaw));
-    if(Math.abs(da)<0.85){
-      var lx=clamp(W/2+da*W*0.36,10,Math.min(W-10,L.ammo.x-8));
-      drawText(Math.round(lx),L.compassY,dirs[i],1,i===0?14:3,'c');
-    }
-  }
+  drawShardArrow(L);
   if(G.toastT>0&&G.mode==='playing'){
     var ts=L.toastScale,tw=Math.min(W-12,textW(G.toast,ts)+12);
     rect(W/2-tw/2,L.toastY,tw,5*ts+6,0);
@@ -1637,10 +1904,13 @@ function drawViewmodelAndHud(){
       drawText(W/2,E.titleY,'YOU DIED',E.titleScale,1,'c');
       drawText(W/2,E.lineY,'SHARDS '+G.got+'/7',E.lineScale,3,'c');
     }
-    drawText(W/2,E.statsY,'TIME '+fmtTime(G.timer)+'  KILLS '+G.kills,
-      E.statsScale,3,'c');
+    drawText(W/2,E.statsY,'TIME '+fmtTime(G.timer)+' KILLS '+G.kills+
+      ' SEED '+WORLD_SEED,E.statsScale,3,'c');
     drawText(W/2,E.retryY,'CLICK OR TAP TO RETRY',E.retryScale,
       Math.sin(G.time*4)>0?15:14,'c');
+    rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,L.endNewBox.h,12);
+    rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,2,2);
+    drawText(W/2,E.newY+(E.btnH>18?6:4),'NEW VALLEY',2,14,'c');
   }
 }
 function drawMenu(){
@@ -1654,19 +1924,25 @@ function drawMenu(){
   rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2,1);
   drawText(W/2,M.subY,'FIND 7 BLOOD SHARDS',M.subScale,14,'c');
   drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',1,3,'c');
+  drawText(W/2,M.seedY,'SEED '+WORLD_SEED,1,13,'c');
   drawText(W/2,M.promptY,'CLICK OR TAP TO START',M.promptScale,
     Math.sin(G.time*4)>0?15:14,'c');
   for(var i=0;i<M.controls.length;i++)
     drawText(W/2,M.controlYs[i],M.controls[i],1,3,'c');
+  rect(M.newBox.x,M.newBox.y,M.newBox.w,M.newBox.h,12);
+  rect(M.newBox.x,M.newBox.y,M.newBox.w,2,2);
+  drawText(W/2,M.newY+(M.newBox.h>18?6:4),'NEW VALLEY',2,14,'c');
 }
 
-/* ---------- optional shader packs (settings, default off) ----------
+/* ---------- optional shader packs (settings, default on) ----------
    Original compact GLSL written for this game, in the spirit of
    gokayfem/glsl-studies (MIT). Shaders are a post layer over the
-   voxel frame, never the renderer. All off = plain 2D canvas, no
-   WebGL context created. Any GL failure falls back to plain canvas. */
-var SET={post:false,living:false,portal:false};
-var SETTINGS_KEY='crystalValeShaders';
+   voxel frame, never the renderer. All off = plain 2D canvas.
+   Any GL failure falls back to plain canvas, never blank.
+   Storage key bumped to v2 so the old all-off stored choice from
+   the default-off era does not override the new defaults. */
+var SET={post:true,living:true,portal:true};
+var SETTINGS_KEY='crystalValeShaders2';
 var settingsOpen=false,shaderClock=0;
 var gl=null,glProg=null,glTex=null,glUni={},glState='off',glShown=false;
 var setEls={post:document.getElementById('setPost'),
@@ -1683,9 +1959,9 @@ function loadSettings(){
     var raw=window.localStorage&&window.localStorage.getItem(SETTINGS_KEY);
     if(raw){
       var parsed=JSON.parse(raw);
-      SET.post=parsed.post===true;
-      SET.living=parsed.living===true;
-      SET.portal=parsed.portal===true;
+      SET.post=parsed.post!==false;
+      SET.living=parsed.living!==false;
+      SET.portal=parsed.portal!==false;
     }
   }catch(e){}
 }
@@ -1717,11 +1993,11 @@ function setSetting(key,val){
 function openSettings(){
   settingsOpen=true;G.paused=true;firing=false;keys={};
   if(document.exitPointerLock)document.exitPointerLock();
-  syncSettingsUI();
+  syncSettingsUI();syncNewValleyBtn();
 }
 function closeSettings(){
   settingsOpen=false;G.paused=false;
-  syncSettingsUI();
+  syncSettingsUI();syncNewValleyBtn();
 }
 var VERT_SRC=[
 '#version 300 es',
@@ -1964,6 +2240,7 @@ window.addEventListener('keydown',function(ev){
   if(settingsOpen)return;
   keys[k]=true;
   if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0)ev.preventDefault();
+  if(k==='n'&&G.mode!=='playing'){newValley();return;}
   if(k==='r')startReload();
   if(k==='m'){G.muted=!G.muted;showToast(G.muted?'SOUND OFF':'SOUND ON');}
   if((k==='enter'||k===' ')&&G.mode!=='playing')startGame();
@@ -1980,6 +2257,7 @@ function tryPointerLock(){
 }
 canvas.addEventListener('mousedown',function(ev){
   ev.preventDefault();
+  if(newValleyHit(ev.clientX,ev.clientY)){newValley();return;}
   if(G.mode!=='playing'){startGame();tryPointerLock();return;}
   if(document.pointerLockElement!==canvas)tryPointerLock();
   firing=true;fire();
@@ -2005,6 +2283,9 @@ function setStickVisual(x,y,dx,dy,show){
 }
 canvas.addEventListener('touchstart',function(ev){
   ev.preventDefault();isTouchUI();
+  if(ev.changedTouches.length&&
+     newValleyHit(ev.changedTouches[0].clientX,
+       ev.changedTouches[0].clientY)){newValley();return;}
   if(G.mode!=='playing'){startGame();return;}
   for(var i=0;i<ev.changedTouches.length;i++){
     var t=ev.changedTouches[i];
@@ -2092,10 +2373,11 @@ if(window.visualViewport&&window.visualViewport.addEventListener)
   window.visualViewport.addEventListener('resize',scheduleResize);
 
 /* ---------- boot + loop ---------- */
-buildWorld();
+buildWorld(initialSeed());
 resetRun();
 resizeToWindow();
 G.mode='menu';
+syncNewValleyBtn();
 var lastT=0;
 function frame(ts){
   var dt=lastT?Math.min(0.05,(ts-lastT)/1000):0.016;
@@ -2108,6 +2390,11 @@ function frame(ts){
 requestAnimationFrame(frame);
 window.CrystalVale={
   G:G,player:player,crystals:crystals,enemies:enemies,trees:trees,
+  healthPickups:healthPickups,healthDrops:healthDrops,
+  spawn:SPAWN,crystalSpots:CRYSTAL_SPOTS,enemySpots:ENEMY_SPOTS,
+  healthSpots:HEALTH_SPOTS,buildWorld:buildWorld,newValley:newValley,
+  parseSeedParam:parseSeedParam,shardArrow:shardArrowInfo,
+  seed:function(){return WORLD_SEED;},
   fireballs:fireballs,spawnFireball:spawnFireball,findPath:findPath,
   alertBrutes:alertBrutes,attackTokenCount:attackTokenCount,
   start:startGame,update:update,render:render,fire:fire,
@@ -2129,7 +2416,8 @@ window.CrystalVale={
   shaderSource:function(){return {vertex:VERT_SRC,fragment:FRAG_SRC};},
   state:function(){return {mode:G.mode,health:G.health,ammo:G.ammo,
     got:G.got,kills:G.kills,timer:G.timer,x:player.x,z:player.z,
-    yaw:player.yaw,trees:trees.length,enemies:enemies.length};}
+    yaw:player.yaw,trees:trees.length,enemies:enemies.length,
+    seed:WORLD_SEED};}
 };
 </script>
 </body>

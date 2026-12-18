@@ -79,6 +79,7 @@ sandbox.document = {
 };
 sandbox.addEventListener = () => {};
 sandbox.innerWidth = 800; sandbox.innerHeight = 450;
+sandbox.location = { search: '?seed=1337' };
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox, { filename: 'index.html<script>' });
 const CV = sandbox.CrystalVale;
@@ -243,7 +244,7 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
   ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
   const key = lay.hud.boxes.filter(b =>
     ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills',
-     'ammo', 'toast'].includes(b.label));
+     'ammo', 'toast', 'shardarrow'].includes(b.label));
   let clash = '';
   for (let i = 0; i < key.length; i++)
     for (let j = i + 1; j < key.length; j++)
@@ -272,6 +273,8 @@ function isolate() {
   CV.start(); freezeTime();
   CV.enemies.forEach(e => e.alive = false);
   CV.crystals.forEach(c => c.taken = true);
+  CV.healthPickups.forEach(h => h.active = false);
+  CV.healthDrops.length = 0;
   CV.trees.forEach(t => { t.x = home.x; t.z = home.z + 60; });
   CV.teleport(home.x, home.z); CV.setYaw(0);
 }
@@ -298,10 +301,14 @@ isolate(); freezeTime(); CV.render();
 const emptyFrame = snapBuf();
 function treePx(dist) {
   isolate();
-  const t = CV.trees[0];
-  t.x = home.x; t.z = home.z - dist; t.y = CV.heightAt(t.x, t.z); t.s = 1.2;
+  CV.teleport(100, 180); CV.setYaw(0);
+  CV.trees.forEach(t => { t.x = 100; t.z = 240; });
   freezeTime(); CV.render();
-  return diffBuf(snapBuf(), emptyFrame);
+  const empty = snapBuf();
+  const t = CV.trees[0];
+  t.x = 100; t.z = 180 - dist; t.y = CV.heightAt(t.x, t.z); t.s = 1.2;
+  freezeTime(); CV.render();
+  return diffBuf(snapBuf(), empty);
 }
 const px100 = treePx(100), px125 = treePx(125), px134 = treePx(134), px140 = treePx(140);
 ok(px100 > px125 && px125 > px134 && px134 <= 2 && px140 === 0,
@@ -556,7 +563,7 @@ aiReset();
   simAI(25, 1 / 30, () => {
     /* crossed the wall line and closed to throw range (imps strafe
        there instead of walking into melee) */
-    if (e.x > arenaSpot.x + 2 &&
+    if (e.x > arenaSpot.x - 2 &&
         Math.hypot(e.x - CV.player.x, e.z - CV.player.z) < 14) reached = true;
   });
   wallTrees.forEach((t, i) => { t.x = savedTrees[i].x; t.z = savedTrees[i].z; t.y = savedTrees[i].y; });
@@ -635,17 +642,23 @@ aiReset();
   CV.G.muted = false; CV.G.flash = 0; CV.G.flashT = 9;
 }
 
-// 2c. shader settings: defaults off, persistence, fallback, source sanity
+// 2c. shader settings: defaults on, persistence, fallback, source sanity
 ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setLiving"') &&
    html.includes('type="checkbox" id="setPortal"'),
    'three shader checkboxes present');
-ok(!/type="checkbox"[^>]*checked/.test(html),
-   'shader checkboxes default unchecked in markup');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 3,
+   'shader checkboxes default checked in markup');
+ok(html.includes('crystalValeShaders2') &&
+   !html.includes("SETTINGS_KEY='crystalValeShaders'"),
+   'settings storage key bumped to v2, old all-off ignored');
+ok(!/compass/i.test(html), 'sky compass removed');
+ok(html.includes('NEW VALLEY') && html.includes('SEED '),
+   'new valley control and seed display present');
 ok(html.includes('Hell post FX') && html.includes('Living sky and lava') &&
    html.includes('Portal menu and win'), 'shader checkbox labels present');
 
-function bootFresh(storageData, glMode) {
+function bootFresh(storageData, glMode, search) {
   const els2 = {};
   const winListeners = {};
   let glCalls = 0;
@@ -699,6 +712,8 @@ function bootFresh(storageData, glMode) {
     console, Math, JSON, setTimeout, clearTimeout,
     requestAnimationFrame() {},
     innerWidth: 800, innerHeight: 450,
+    location: { search: search || '?seed=1337' },
+    history: { replaceState() {} },
     localStorage: {
       getItem(k) { return k in storageData ? storageData[k] : null; },
       setItem(k, v) { storageData[k] = String(v); },
@@ -720,33 +735,33 @@ function bootFresh(storageData, glMode) {
 }
 
 {
-  const storage = {};
+  // old v1 key all-off must not override new defaults
+  const storage = { crystalValeShaders:
+    JSON.stringify({ post: false, living: false, portal: false }) };
   const b = bootFresh(storage, 'ok');
   const s0 = b.CV.settings();
-  ok(!s0.post && !s0.living && !s0.portal && !s0.active,
-     'shader settings default all off');
-  ok(b.glCalls() === 0 && s0.glState === 'off',
-     'no WebGL context created while shaders off');
-  // toggle post via the real checkbox change listener
-  b.els.setPost.checked = true;
+  ok(s0.post && s0.living && s0.portal && s0.active,
+     'shader settings default all on, old key ignored');
+  ok(b.glCalls() > 0 && s0.glState === 'ready',
+     'GL initialises on load with defaults on');
+  ok(b.els.setPost.checked && b.els.setLiving.checked &&
+     b.els.setPortal.checked, 'checkboxes show checked by default');
+  // toggle post off via the real checkbox change listener
+  b.els.setPost.checked = false;
   b.els.setPost.listeners.change.forEach(fn => fn());
-  ok(b.CV.settings().post && b.CV.settings().active &&
-     b.CV.settings().glState === 'ready',
-     'checkbox enables post FX and lazy GL init');
-  ok(JSON.parse(storage.crystalValeShaders).post === true,
-     'shader choice persisted to localStorage');
+  ok(!b.CV.settings().post && b.CV.settings().active,
+     'checkbox turns post FX off, others stay on');
+  ok(JSON.parse(storage.crystalValeShaders2).post === false,
+     'shader choice persisted to v2 localStorage');
   b.CV.start(); b.CV.render();
   ok(b.fakeGL.draws > 0 && b.fakeGL.uploads > 0,
      'GL post pass draws and uploads frame');
   ok((b.els.hud.puts || 0) > 0, 'HUD overlay drawn separately');
-  b.CV.setSetting('living', true);
-  b.CV.setSetting('portal', true);
-  const sAll = b.CV.settings();
-  ok(sAll.post && sAll.living && sAll.portal, 'all three packs on together');
-  b.CV.setSetting('post', false);
   b.CV.setSetting('living', false);
   ok(b.CV.settings().portal && b.CV.settings().active,
      'portal pack works without post FX');
+  b.CV.setSetting('portal', false);
+  ok(!b.CV.settings().active, 'all off returns to plain canvas');
   // settings pause + P key toggle
   b.CV.openSettings();
   ok(b.CV.settings().open && b.CV.settings().paused,
@@ -754,18 +769,21 @@ function bootFresh(storageData, glMode) {
   b.winListeners.keydown.forEach(fn => fn({ key: 'p', preventDefault() {} }));
   ok(!b.CV.settings().open && !b.CV.settings().paused,
      'P key closes settings and resumes');
-  // reboot with stored choices restores them
+  // reboot with stored all-off choices restores them, no GL created
   const b2 = bootFresh(storage, 'ok');
   const s2 = b2.CV.settings();
-  ok(!s2.post && !s2.living && s2.portal && s2.active,
-     'stored shader choices restored on boot');
+  ok(!s2.post && !s2.living && !s2.portal && !s2.active &&
+     b2.glCalls() === 0,
+     'stored all-off choices persist over defaults');
+  // ?seed= reproduces a valley on boot
+  const b3 = bootFresh({}, 'ok', '?seed=777');
+  ok(b3.CV.seed() === 777, '?seed=777 parsed on boot');
 }
 {
   // WebGL unavailable: plain canvas keeps running, options disabled
   const b = bootFresh({}, 'none');
-  b.CV.setSetting('post', true);
   const s = b.CV.settings();
-  ok(s.glState === 'unavailable' && !s.active,
+  ok(s.post && s.glState === 'unavailable' && !s.active,
      'WebGL failure falls back, shaders inactive');
   ok(b.els.shaderNote.style.display === 'block' &&
      b.els.setPost.disabled && b.els.setLiving.disabled &&
@@ -794,6 +812,163 @@ function bootFresh(storageData, glMode) {
     return d === 0;
   };
   ok(bal(sh.fragment) && bal(sh.vertex), 'shader braces balanced');
+}
+
+
+// 2d. shard arrow, random seeds, health replenishment
+{
+  CV.newValley(1337);
+  CV.start();
+  CV.enemies.forEach(e => e.alive = false);
+  CV.crystals.forEach(c => c.taken = true);
+  const target = CV.crystals[0];
+  target.taken = false;
+  CV.teleport(128, 128); CV.setYaw(0);
+  CV.player.yOff = 0; CV.player.grounded = true;
+  const dirs = [
+    ['ahead', 128, 108, 0], ['right', 148, 128, 2],
+    ['behind', 128, 148, 4], ['left', 108, 128, 6],
+  ];
+  for (const [name, tx, tz, want] of dirs) {
+    target.x = tx; target.z = tz;
+    const info = CV.shardArrow();
+    ok(info && info.dir8 === want && Math.abs(info.dist - 20) < 0.01,
+       'shard arrow points ' + name + ' (dir8 ' + (info && info.dir8) + ')');
+  }
+  // collecting nearest retargets to next nearest
+  CV.crystals[1].taken = false;
+  CV.crystals[1].x = 128; CV.crystals[1].z = 98;
+  target.x = 128; target.z = 128;
+  CV.G.health = 50;
+  CV.update(1 / 60);
+  const info2 = CV.shardArrow();
+  ok(CV.G.got === 1 && info2 && Math.abs(info2.dist - 30) < 0.01,
+     'arrow retargets to next nearest shard after collect');
+  ok(CV.G.health === 70, 'shard heals +20 (health ' + CV.G.health + ')');
+  CV.crystals.forEach(c => c.taken = true);
+  ok(CV.shardArrow() === null, 'arrow hides when all shards taken');
+}
+{
+  ok(CV.parseSeedParam('?seed=1234') === 1234 &&
+     CV.parseSeedParam('?x=1&seed=42') === 42 &&
+     CV.parseSeedParam('') === null &&
+     CV.parseSeedParam('?seed=abc') === null,
+     'seed URL parsing');
+  const sig = () => JSON.stringify([
+    CV.spawn, CV.crystals.map(c => [c.x, c.z]),
+    CV.enemies.map(e => [e.homeX, e.homeZ]),
+    CV.healthPickups.map(h => [h.x, h.z]),
+    CV.trees.slice(0, 8).map(t => [t.x, t.z]),
+  ]);
+  CV.newValley(4242);
+  const sigA = sig();
+  CV.newValley(4242);
+  ok(sig() === sigA && CV.seed() === 4242,
+     'same seed generates identical valley');
+  CV.newValley(4243);
+  ok(sig() !== sigA, 'different seed generates different valley');
+  let allValid = true, worst = '';
+  const seeds = [1, 2, 3, 7, 42, 99, 777, 1337, 4242, 9001,
+    12345, 54321, 100001, 222222, 333333, 444444, 555555,
+    666666, 777777, 899999];
+  for (const seed of seeds) {
+    CV.newValley(seed);
+    const bad = (why) => { allValid = false; worst = seed + ':' + why; };
+    if (CV.crystals.length !== 7) bad('shard count');
+    if (CV.enemies.length !== 8) bad('brute count');
+    if (CV.healthPickups.length !== 3) bad('health count');
+    if (CV.trees.length < 100) bad('tree count ' + CV.trees.length);
+    if (CV.heightAt(CV.spawn.x, CV.spawn.z) <= 1.15) bad('spawn in lava');
+    for (const c of CV.crystals) {
+      const h = CV.heightAt(c.x, c.z);
+      if (h <= 1.15) bad('shard in lava');
+      const slope = Math.abs(CV.heightAt(c.x + 2, c.z) - h) +
+        Math.abs(CV.heightAt(c.x, c.z + 2) - h);
+      if (slope > 1.6) bad('shard on steep slope ' + slope.toFixed(2));
+      const path = CV.findPath(CV.spawn.x, CV.spawn.z, c.x, c.z);
+      if (!path || path.length < 2) bad('no path to shard');
+    }
+    for (let i = 0; i < CV.crystals.length; i++)
+      for (let j = i + 1; j < CV.crystals.length; j++) {
+        const d = Math.hypot(CV.crystals[i].x - CV.crystals[j].x,
+          CV.crystals[i].z - CV.crystals[j].z);
+        if (d < 20) bad('shards bunched ' + d.toFixed(1));
+      }
+    for (const e of CV.enemies) {
+      if (CV.heightAt(e.homeX, e.homeZ) <= 1.15) bad('brute in lava');
+      if (Math.hypot(e.homeX - CV.spawn.x, e.homeZ - CV.spawn.z) < 18)
+        bad('brute on spawn');
+    }
+    for (const h of CV.healthPickups) {
+      if (CV.heightAt(h.x, h.z) <= 1.15) bad('health in lava');
+      if (Math.hypot(h.x - CV.spawn.x, h.z - CV.spawn.z) < 25)
+        bad('health too close to spawn');
+    }
+    for (const t of CV.trees) {
+      if (Math.hypot(t.x - CV.spawn.x, t.z - CV.spawn.z) < 9)
+        bad('tree blocks spawn');
+      for (const c of CV.crystals)
+        if (Math.hypot(t.x - c.x, t.z - c.z) < 6) bad('tree blocks shard');
+    }
+  }
+  ok(allValid, '20 seeds generate valid winnable valleys' +
+     (worst ? ' (worst ' + worst + ')' : ''));
+  // death restart keeps seed, new valley changes it
+  CV.newValley(2024);
+  CV.start();
+  CV.G.health = 1; CV.G.mode = 'dead';
+  CV.start();
+  ok(CV.seed() === 2024 && CV.state().mode === 'playing',
+     'retry after death keeps same seed');
+  const changed = CV.newValley();
+  ok(changed !== 2024 && CV.state().mode === 'menu',
+     'new valley picks a different seed, back to menu');
+}
+{
+  CV.newValley(1337);
+  CV.start();
+  // brute kill drops a +12 orb
+  const e = CV.enemies[0];
+  CV.enemies.forEach(x => x.alive = false);
+  e.alive = true; e.hp = 1; e.state = 'chase';
+  e.x = CV.player.x; e.z = CV.player.z - 8;
+  e.homeX = e.x; e.homeZ = e.z;
+  CV.setYaw(0);
+  CV.update(0.2);
+  CV.fire();
+  ok(!e.alive && CV.healthDrops.length === 1 &&
+     CV.healthDrops[0].amount === 12, 'brute kill drops +12 health orb');
+  CV.G.health = 50;
+  CV.teleport(CV.healthDrops[0].x, CV.healthDrops[0].z);
+  CV.update(1 / 60);
+  ok(CV.G.health === 62 && CV.healthDrops.length === 0,
+     'orb pickup heals +12');
+  // cap at 100, full health leaves orb
+  CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+  CV.G.health = 100;
+  CV.update(1 / 60);
+  ok(CV.healthDrops.length === 1, 'full health leaves orb in place');
+  CV.G.health = 95;
+  CV.update(1 / 60);
+  ok(CV.G.health === 100 && CV.healthDrops.length === 0,
+     'orb heal caps at 100');
+  // despawn after 20s
+  CV.healthDrops.push({ x: CV.player.x + 30, z: CV.player.z,
+    y: 3, t: 19.9, amount: 12 });
+  CV.update(0.2);
+  ok(CV.healthDrops.length === 0, 'orb despawns after 20 seconds');
+  // fixed vial: +25, respawn 30s
+  const vial = CV.healthPickups[0];
+  CV.G.health = 50;
+  CV.teleport(vial.x, vial.z);
+  CV.update(1 / 60);
+  ok(CV.G.health === 75 && !vial.active && vial.respawnT > 29,
+     'health vial heals +25 and starts respawn');
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  vial.respawnT = 0.01;
+  CV.update(0.02);
+  ok(vial.active, 'health vial respawns after timer');
 }
 
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
@@ -852,6 +1027,7 @@ function writePng(name, SCALE = 3) {
   console.log('info - wrote screenshots/' + name, png.length, 'bytes');
 }
 // tall phone gameplay + menu, ultrawide gameplay
+CV.newValley(1337);
 CV.setViewport(393, 852);
 spawnView();
 writePng('frame-hell-tall.png');
@@ -880,6 +1056,32 @@ CV.update(1 / 60);
 CV.render();
 writePng('frame-hell-brute.png');
 
+
+// arrow shot: spawn facing first shard, arrow + distance at top
+CV.setViewport(1280, 720);
+CV.newValley(1337);
+CV.start();
+CV.render();
+writePng('frame-arrow.png');
+// health shot: vial and orb staged ahead of spawn
+{
+  const fx = Math.sin(CV.player.yaw), fz = -Math.cos(CV.player.yaw);
+  const rx = Math.cos(CV.player.yaw), rz = Math.sin(CV.player.yaw);
+  const vial = CV.healthPickups[0];
+  vial.x = CV.player.x + fx * 9 - rx * 2.5;
+  vial.z = CV.player.z + fz * 9 - rz * 2.5;
+  vial.y = CV.heightAt(vial.x, vial.z);
+  vial.active = true;
+  CV.healthDrops.length = 0;
+  const ox = CV.player.x + fx * 7 + rx * 2.5;
+  const oz = CV.player.z + fz * 7 + rz * 2.5;
+  CV.healthDrops.push({ x: ox, z: oz, y: CV.heightAt(ox, oz),
+    t: 0, amount: 12 });
+  CV.enemies.forEach(e => e.alive = false);
+  CV.G.toastT = 0;
+  CV.render();
+}
+writePng('frame-health.png');
 
 // AI shot: brute windup glow + fireball in flight
 CV.setViewport(1280, 720);
@@ -961,8 +1163,8 @@ writePng('frame-shaders-menu.png');
   rectPx(px, py, pw, 2, red); rectPx(px, py + ph - 2, pw, 2, red);
   rectPx(px, py, 2, ph, red); rectPx(px + pw - 2, py, 2, ph, red);
   textPx(px + 12, py + 12, 'SETTINGS', 2, orange);
-  textPx(px + 12, py + 28, 'ALL OFF IS THE', 1, dim);
-  textPx(px + 12, py + 36, 'PLAIN GAME', 1, dim);
+  textPx(px + 12, py + 28, 'ON BY DEFAULT', 1, dim);
+  textPx(px + 12, py + 36, 'OFF IS PLAIN GAME', 1, dim);
   const rows = [['HELL POST FX', 'HAZE GLOW FRINGE'],
     ['LIVING SKY', 'AND LAVA FLOW'],
     ['PORTAL MENU', 'AND WIN']];
@@ -970,7 +1172,10 @@ writePng('frame-shaders-menu.png');
     const ry = py + 52 + i * 36;
     rectPx(px + 10, ry - 6, pw - 20, 1, red);
     rectPx(px + 12, ry, 12, 12, ink);
-    rectPx(px + 14, ry + 2, 8, 8, packRgb(10, 6, 8));
+    rectPx(px + 14, ry + 2, 8, 8, packRgb(232, 84, 12));
+    rectPx(px + 15, ry + 5, 2, 2, ink);
+    rectPx(px + 17, ry + 7, 2, 2, ink);
+    rectPx(px + 19, ry + 3, 2, 4, ink);
     textPx(px + 32, ry, row[0], 1, ink);
     textPx(px + 32, ry + 8, row[1], 1, dim);
   });

@@ -359,6 +359,9 @@ function buildWorld(seed){
     if(!spotOk(px,pz,CRYSTAL_SPOTS,7))continue;
     if(!spotOk(px,pz,HEALTH_SPOTS,6))continue;
     if(!spotOk(px,pz,ENEMY_SPOTS,5))continue;
+    /* trunk separation: collision circles never overlap, so the
+       player can always slide around a pair, never wedge inside */
+    if(!spotOk(px,pz,trees,3.6))continue;
     trees.push({x:px,z:pz,y:ph,s:0.85+layoutRng()*0.55});
   }
   crystals.length=0;
@@ -844,13 +847,15 @@ function damagePlayer(n,quiet){
     if(document.exitPointerLock)document.exitPointerLock();}
 }
 /* ---------- update ---------- */
-/* solid trunks: radius matched to visual trunk, scale aware.
-   s runs 0.85..1.4, so radius runs about 0.94..1.15 units. */
-function treeRadius(t){return 0.62+0.38*t.s;}
+/* solid trunks: radius matched to visual trunk and branch base,
+   scale aware. s runs 0.85..1.4, radius about 1.42..1.72 units.
+   Two passes so overlapping trunks cannot wedge the player. */
+function treeRadius(t){return 0.95+0.55*t.s;}
 function collideTreesPlayer(){
+  for(var pass=0;pass<2;pass++)
   for(var i=0;i<trees.length;i++){
     var t=trees[i],dx=player.x-t.x,dz=player.z-t.z;
-    if(dx>1.7||dx<-1.7||dz>1.7||dz<-1.7)continue;
+    if(dx>2.2||dx<-2.2||dz>2.2||dz<-2.2)continue;
     var r=treeRadius(t),d2=dx*dx+dz*dz;
     if(d2<r*r){
       if(d2<0.0001){player.x=t.x+r;continue;}
@@ -1031,7 +1036,8 @@ function buildPathGrid(){
       if(gx<0||gz<0||gx>=PATH_N||gz>=PATH_N)continue;
       var wx2=(gx+0.5)*PATH_CELL,wz2=(gz+0.5)*PATH_CELL;
       var d=Math.sqrt((wx2-t.x)*(wx2-t.x)+(wz2-t.z)*(wz2-t.z));
-      if(d<2.6)pathCost[gz*PATH_N+gx]+=14*(1-d/2.6);
+      var reach=treeRadius(t)+1.4; /* matches trunk collision */
+      if(d<reach)pathCost[gz*PATH_N+gx]+=14*(1-d/reach);
     }
   }
 }
@@ -1198,7 +1204,7 @@ function updateFireballs(dt){
       /* solid trunks block fireballs too: trees are cover */
       for(var tj=0;tj<trees.length;tj++){
         var tt=trees[tj],tdx=f.x-tt.x,tdz=f.z-tt.z;
-        if(tdx>1.4||tdx<-1.4||tdz>1.4||tdz<-1.4)continue;
+        if(tdx>2.0||tdx<-2.0||tdz>2.0||tdz<-2.0)continue;
         var fr=treeRadius(tt)*0.85;
         if(tdx*tdx+tdz*tdz<fr*fr&&f.y<tt.y+5.2*tt.s){
           spawnParticles(f.x,f.y+0.2,f.z,13,10,3.5);
@@ -1243,7 +1249,7 @@ function enemyMove(e,dt){
   else{e.vx*=0.3;e.vz*=0.3;e.repathT=0;}
   for(var i=0;i<trees.length;i++){
     var t=trees[i],dx2=e.x-t.x,dz2=e.z-t.z;
-    if(dx2>1.9||dx2<-1.9||dz2>1.9||dz2<-1.9)continue;
+    if(dx2>2.4||dx2<-2.4||dz2>2.4||dz2<-2.4)continue;
     var er=treeRadius(t)+0.15,d22=dx2*dx2+dz2*dz2;
     if(d22<er*er){
       if(d22<0.0001){e.x=t.x+er;continue;}
@@ -1274,9 +1280,32 @@ function steerTo(e,tx,tz,speed,dt,usePath){
         Math.max(0,enemies.length-8)*0.03;
     }
     if(e.path&&e.pathIdx<e.path.length){
-      var wp=e.path[e.pathIdx];
-      if(Math.hypot(wp.x-e.x,wp.z-e.z)<2.2)e.pathIdx++;
+      /* skip reached waypoints and any waypoint inside a trunk,
+         which bigger collision circles can make unreachable */
+      while(e.pathIdx<e.path.length){
+        var wp=e.path[e.pathIdx];
+        if(Math.hypot(wp.x-e.x,wp.z-e.z)<2.6){e.pathIdx++;continue;}
+        var inTrunk=false;
+        for(var tj=0;tj<trees.length;tj++){
+          var tdx=wp.x-trees[tj].x,tdz=wp.z-trees[tj].z;
+          var trr=treeRadius(trees[tj])+0.3;
+          if(tdx*tdx+tdz*tdz<trr*trr){inTrunk=true;break;}
+        }
+        if(inTrunk){e.pathIdx++;continue;}
+        break;
+      }
       if(e.pathIdx<e.path.length){gx=e.path[e.pathIdx].x;gz=e.path[e.pathIdx].z;}
+    }
+    /* stuck recovery: steering but barely moving means a trunk or
+       slope is holding the brute; drop the path and sidestep */
+    e.stuckT=(e.stuckT||0)+dt;
+    if(e.stuckT>1.2){
+      if(Math.hypot(e.x-(e.stuckX||e.x),e.z-(e.stuckZ||e.z))<0.6){
+        e.path=null;e.repathT=0;
+        var sdx=gx-e.x,sdz=gz-e.z,sd=Math.max(0.001,Math.hypot(sdx,sdz));
+        e.vx+=-sdz/sd*2.2;e.vz+=sdx/sd*2.2;
+      }
+      e.stuckT=0;e.stuckX=e.x;e.stuckZ=e.z;
     }
   }
   var gdx=gx-e.x,gdz=gz-e.z;
@@ -2756,7 +2785,7 @@ window.CrystalVale={
   healthSpots:HEALTH_SPOTS,buildWorld:buildWorld,newValley:newValley,
   parseSeedParam:parseSeedParam,shardArrow:shardArrowInfo,
   seed:function(){return WORLD_SEED;},
-  fireballs:fireballs,spawnFireball:spawnFireball,throwFireballs:throwFireballs,findPath:findPath,
+  fireballs:fireballs,spawnFireball:spawnFireball,throwFireballs:throwFireballs,findPath:findPath,buildPathGrid:buildPathGrid,
   alertBrutes:alertBrutes,attackTokenCount:attackTokenCount,
   treeRadius:treeRadius,spawnShardBrutes:spawnShardBrutes,
   start:startGame,update:update,render:render,fire:fire,

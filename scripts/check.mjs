@@ -617,6 +617,7 @@ aiReset();
     t.z = arenaSpot.z - 14 + i * 2;
     t.y = CV.heightAt(t.x, t.z);
   });
+  CV.buildPathGrid(); /* grid must match moved trees, as in game */
   CV.teleport(arenaSpot.x + 13, arenaSpot.z);
   const e = placeBrute(CV.enemies[0], arenaSpot.x - 13, arenaSpot.z);
   e.throwCool = 999; e.cool = 999;
@@ -628,6 +629,7 @@ aiReset();
         Math.hypot(e.x - CV.player.x, e.z - CV.player.z) < 14) reached = true;
   });
   wallTrees.forEach((t, i) => { t.x = savedTrees[i].x; t.z = savedTrees[i].z; t.y = savedTrees[i].y; });
+  CV.buildPathGrid();
   ok(reached, 'brute paths around tree wall to player');
   const path = CV.findPath(arenaSpot.x - 20, arenaSpot.z,
     arenaSpot.x + 20, arenaSpot.z);
@@ -980,6 +982,14 @@ function bootFresh(storageData, glMode, search) {
       for (const c of CV.crystals)
         if (Math.hypot(t.x - c.x, t.z - c.z) < 6) bad('tree blocks shard');
     }
+    // trunk collision circles never overlap: no wedging between trees
+    for (let i = 0; i < CV.trees.length; i++)
+      for (let j = i + 1; j < CV.trees.length; j++) {
+        const d = Math.hypot(CV.trees[i].x - CV.trees[j].x,
+          CV.trees[i].z - CV.trees[j].z);
+        if (d < CV.treeRadius(CV.trees[i]) + CV.treeRadius(CV.trees[j]))
+          bad('trunk circles overlap ' + d.toFixed(2));
+      }
   }
   ok(allValid, '20 seeds generate valid winnable valleys' +
      (worst ? ' (worst ' + worst + ')' : ''));
@@ -1086,7 +1096,11 @@ function bootFresh(storageData, glMode, search) {
   }
   ok(!!tree, 'tree collision test trunk found');
   const tr = CV.treeRadius(tree);
-  ok(tr > 0.9 && tr < 1.2, 'trunk radius scale aware (' + tr.toFixed(2) + ')');
+  ok(tr > 1.4 && tr < 1.75,
+     'trunk radius bigger, scale aware (' + tr.toFixed(2) + ')');
+  ok(Math.abs(CV.treeRadius({ s: 0.85 }) - 1.4175) < 0.001 &&
+     Math.abs(CV.treeRadius({ s: 1.4 }) - 1.72) < 0.001,
+     'trunk radius formula 0.95 + 0.55 x scale, 1.42..1.72');
   CV.teleport(tree.x, tree.z + 6);
   CV.player.lvx = 0; CV.player.lvz = 0;
   CV.setYaw(Math.atan2(tree.x - CV.player.x, -(tree.z - CV.player.z)));
@@ -1135,6 +1149,22 @@ function bootFresh(storageData, glMode, search) {
   }
   ok(minD >= tr + 0.1 - 0.05,
      'brute does not clip trunk (min dist ' + minD.toFixed(2) + ')');
+  // mini-brute same trunk collision, fast seek cannot clip
+  bt.mini = true; bt.alive = true; bt.hp = 2;
+  bt.x = tree.x; bt.z = tree.z + 7;
+  bt.homeX = bt.x; bt.homeZ = bt.z; bt.state = 'chase'; bt.stateT = 0;
+  bt.vx = 0; bt.vz = 0; bt.cool = 999; bt.throwCool = 999;
+  bt.lastX = CV.player.x; bt.lastZ = CV.player.z; bt.loseT = 0;
+  bt.path = null; bt.repathT = 0;
+  minD = 1e9;
+  for (let i = 0; i < 240; i++) {
+    CV.update(1 / 60);
+    if (bt.alive) minD = Math.min(minD,
+      Math.hypot(bt.x - tree.x, bt.z - tree.z));
+  }
+  ok(minD >= tr + 0.1 - 0.05,
+     'mini does not clip trunk (min dist ' + minD.toFixed(2) + ')');
+  bt.mini = false; bt.alive = false;
   // fireball blocked by trunk (trees are cover)
   CV.fireballs.length = 0;
   CV.spawnFireball(tree.x, tree.y + 1.5, tree.z + 4, 0, 0, -20, false);
@@ -1427,7 +1457,7 @@ function bootFresh(storageData, glMode, search) {
   CV.fire();
   ok(!home.alive && CV.pendingRespawns.length === 0,
      'home brute death never respawns');
-  CV.setLightningRoll(null);
+  CV.setLightningRoll(() => 0.9); /* no mini spawn during cap sim */
   // cap 45 alive: respawn delays instead of spawning over cap
   CV.start();
   for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);

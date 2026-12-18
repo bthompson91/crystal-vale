@@ -230,6 +230,106 @@ ok(stateAfter.health === stateBefore.health &&
    stateAfter.mode === 'playing',
    'resize keeps health/shards/kills/timer/position');
 
+
+// 2c. billboard flicker regressions
+CV.setViewport(1280, 720);
+CV.start();
+const home = { x: CV.player.x, z: CV.player.z }; // spawn
+function freezeTime() { CV.G.time = 10; CV.G.bob = 0; CV.player.yOff = 0; }
+function isolate() {
+  CV.start(); freezeTime();
+  CV.enemies.forEach(e => e.alive = false);
+  CV.crystals.forEach(c => c.taken = true);
+  CV.trees.forEach(t => { t.x = home.x; t.z = home.z + 60; });
+  CV.teleport(home.x, home.z); CV.setYaw(0);
+}
+function snapBuf() { return Uint32Array.from(CV.buf32); }
+function diffBuf(a, b) { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; }
+// index permutation must survive count drops (the headline flicker bug:
+// truncating last frame's sorted indices drew stale slots, dropped current)
+for (const k of [60, 50, 70, 30, 55]) {
+  isolate();
+  for (let i = 0; i < k; i++) {
+    const t = CV.trees[i];
+    t.x = home.x - 20 + (i % 10) * 4; t.z = home.z - 25 - ((i / 10) | 0) * 6;
+    t.y = CV.heightAt(t.x, t.z); t.s = 1;
+  }
+  freezeTime(); CV.render();
+  const bb = CV.billboards();
+  const set = new Set(bb.indices);
+  ok(bb.count === k && set.size === k &&
+     bb.indices.every(v => v >= 0 && v < k),
+     'billboard indices are a clean permutation at n=' + k);
+}
+// far fade: tree dithers out before the 135 cull, no pop
+isolate(); freezeTime(); CV.render();
+const emptyFrame = snapBuf();
+function treePx(dist) {
+  isolate();
+  const t = CV.trees[0];
+  t.x = home.x; t.z = home.z - dist; t.y = CV.heightAt(t.x, t.z); t.s = 1.2;
+  freezeTime(); CV.render();
+  return diffBuf(snapBuf(), emptyFrame);
+}
+const px100 = treePx(100), px125 = treePx(125), px134 = treePx(134), px140 = treePx(140);
+ok(px100 > px125 && px125 > px134 && px134 <= 2 && px140 === 0,
+   'distant tree fades before cull (' + px100 + '/' + px125 + '/' + px134 + '/' + px140 + ')');
+// enemy stride frame must not flip when billboard count changes
+function bruteCrop(extra) {
+  isolate();
+  const e = CV.enemies[0];
+  e.alive = true; e.flash = 0; e.x = home.x; e.z = home.z - 18;
+  for (let i = 0; i < extra; i++) {
+    const t = CV.trees[i];
+    t.x = home.x - 14 + i * 3; t.z = home.z - 30;
+    t.y = CV.heightAt(t.x, t.z); t.s = 1;
+  }
+  freezeTime(); CV.render(); return snapBuf();
+}
+function cropDiff(a, b) {
+  let n = 0;
+  for (let y = 60; y < 120; y++) for (let x = 140; x < 182; x++) {
+    const i = y * CV.W + x; if (a[i] !== b[i]) n++;
+  }
+  return n;
+}
+const brute0 = bruteCrop(0);
+ok(cropDiff(bruteCrop(1), brute0) === 0 && cropDiff(bruteCrop(3), brute0) === 0,
+   'brute stride frame stable as billboard count changes');
+// distant sprite footprint: pixel count holds steady under tiny shifts
+const aliasCounts = [];
+for (let s2 = 0; s2 < 12; s2++) {
+  isolate(); CV.teleport(home.x + s2 * 0.03, home.z);
+  const t = CV.trees[0];
+  t.x = home.x; t.z = home.z - 85; t.y = CV.heightAt(t.x, t.z); t.s = 1;
+  freezeTime(); CV.render();
+  const withTree = snapBuf();
+  t.z = home.z + 60; freezeTime(); CV.render();
+  aliasCounts.push(diffBuf(withTree, snapBuf()));
+}
+const aliasSpread = Math.max(...aliasCounts) - Math.min(...aliasCounts);
+ok(aliasSpread <= 14,
+   'distant tree pixel count steady under subpixel shifts (spread ' + aliasSpread + ')');
+// edge margin: half-visible tree at screen edge is still drawn
+isolate();
+{
+  const v = CV.view();
+  const t = CV.trees[0];
+  t.x = home.x + 20 * (v.W / 2) / v.focal + 1; t.z = home.z - 20;
+  t.y = CV.heightAt(t.x, t.z); t.s = 1;
+  freezeTime(); CV.render();
+  ok(CV.billboards().count === 1, 'half-visible edge tree not culled');
+}
+// depth metric: terrain stores perpendicular distance, capped at cull range
+CV.setViewport(5120, 1440);
+CV.start(); freezeTime(); CV.render();
+let maxDepth = 0;
+for (let i = 0; i < CV.depthBuf.length; i++)
+  if (CV.depthBuf[i] < 1e8 && CV.depthBuf[i] > maxDepth) maxDepth = CV.depthBuf[i];
+ok(maxDepth <= 135.5, 'terrain depth is perpendicular, max ' + maxDepth.toFixed(1));
+ok(html.includes('depthBuf[idx]=perp'), 'terrain depth write uses perp distance');
+CV.setViewport(1280, 720);
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();

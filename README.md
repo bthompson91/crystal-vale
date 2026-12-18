@@ -37,7 +37,10 @@ Open `index.html`, or play the GitHub Pages build.
   16:9, 103 at 32:9, so portrait is not a tunnel and ultrawide does
   not fisheye. HUD, menu and gun scale with the frame.
 - Procedural 256x256 heightfield + colour map baked at load from a fixed seed.
-- Comanche-style voxel terrain, front to back per column.
+- Comanche-style voxel terrain, front to back per column. Billboard
+  sprites depth-test against perpendicular terrain distance, use
+  precomputed mip levels when distant, and dither out before the far
+  cull, so items do not flicker or pop in and out of view.
 - Animated lava, floating embers, procedural WebAudio bleeps, no audio files.
 
 ## Check
@@ -48,5 +51,6 @@ node scripts/check.mjs
 
 Syntax check, headless harness (boot, move, fire, reload, kill, collect,
 win, death, zoom-lock and palette assertions, plus aspect/FOV/layout
-checks from 9:19.5 to 32:9 and resize state survival), and rendered
+checks from 9:19.5 to 32:9, resize state survival, and billboard
+flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.

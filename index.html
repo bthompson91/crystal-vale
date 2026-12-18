@@ -360,6 +360,7 @@ function buildWorld(seed){
   enemies.length=0;
   ENEMY_SPOTS.forEach(function(s){enemies.push(makeEnemy(s.x,s.z));});
   enemies.forEach(function(e2,idx){e2.id=idx;initEnemy(e2);});
+  nextEnemyId=enemies.length;
   healthPickups.length=0;
   HEALTH_SPOTS.forEach(function(s){
     healthPickups.push({x:s.x,z:s.z,y:heightAt(s.x,s.z),
@@ -587,7 +588,9 @@ var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:12,mag:12,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0};
-var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0};
+var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
+  lvx:0,lvz:0}; /* jump launch velocity, decays in air and on landing */
+var nextEnemyId=8;
 var particles=[];
 var keys={};
 var stickVec={x:0,y:0,active:false};
@@ -595,11 +598,14 @@ var firing=false,jumpHeld=false;
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
+  player.lvx=0;player.lvz=0;player.grounded=true;
   player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;
   crystals.forEach(function(c){c.taken=false;});
+  enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
+  nextEnemyId=enemies.length;
   enemies.forEach(function(e){initEnemy(e);});
   healthDrops.length=0;
   healthPickups.forEach(function(h){h.active=true;h.respawnT=0;
@@ -677,6 +683,8 @@ function sfx(name){
   else if(name==='lunge')beep(140,60,0.16,'sawtooth',0.07);
   else if(name==='reload')beep(140,90,0.12,'square',0.05);
   else if(name==='jump')beep(140,90,0.1,'sine',0.04);
+  else if(name==='spawn'){beep(70,340,0.45,'sawtooth',0.06);
+    setTimeout(function(){beep(110,55,0.3,'square',0.05);},120);}
   else if(name==='win'){[196,262,392,523].forEach(function(f,i){
     setTimeout(function(){beep(f,f,0.2,'sawtooth',0.05);},i*140);});}
   else if(name==='lose')beep(160,30,0.7,'sawtooth',0.08);
@@ -779,6 +787,92 @@ function damagePlayer(n,quiet){
     if(document.exitPointerLock)document.exitPointerLock();}
 }
 /* ---------- update ---------- */
+/* solid trunks: radius matched to visual trunk, scale aware.
+   s runs 0.85..1.4, so radius runs about 0.94..1.15 units. */
+function treeRadius(t){return 0.62+0.38*t.s;}
+function collideTreesPlayer(){
+  for(var i=0;i<trees.length;i++){
+    var t=trees[i],dx=player.x-t.x,dz=player.z-t.z;
+    if(dx>1.7||dx<-1.7||dz>1.7||dz<-1.7)continue;
+    var r=treeRadius(t),d2=dx*dx+dz*dz;
+    if(d2<r*r){
+      if(d2<0.0001){player.x=t.x+r;continue;}
+      var d=Math.sqrt(d2);
+      player.x=t.x+dx/d*r;player.z=t.z+dz/d*r;
+    }
+  }
+}
+/* shard escalation: collecting shard n spawns n+1 brutes in a ring
+   around the player, materialising briefly, then hunting. */
+function spawnShardBrutes(n){
+  var count=n+1,spawned=[];
+  var baseAng=rng()*6.283;
+  for(var i=0;i<count;i++){
+    var best=null,bestScore=-1e9;
+    for(var t2=0;t2<70;t2++){
+      var ang=baseAng+i*6.283/count+(rng()-0.5)*0.55;
+      var rad=14+rng()*10;
+      var x=player.x+Math.sin(ang)*rad,z=player.z+Math.cos(ang)*rad;
+      if(x<10||x>MAP-11||z<10||z>MAP-11)continue;
+      var h=heightAt(x,z);
+      if(h<WATER+0.4)continue;
+      var slope=Math.abs(heightAt(x+2,z)-h)+Math.abs(heightAt(x,z+2)-h);
+      if(slope>2.4)continue;
+      var ok=true,score=-slope;
+      for(var j=0;j<trees.length;j++){
+        var tdx=x-trees[j].x,tdz=z-trees[j].z;
+        var need=treeRadius(trees[j])+1.2;
+        if(tdx*tdx+tdz*tdz<need*need){ok=false;break;}
+      }
+      if(!ok)continue;
+      for(j=0;j<spawned.length;j++){
+        var sdx=x-spawned[j].x,sdz=z-spawned[j].z;
+        var sd=Math.sqrt(sdx*sdx+sdz*sdz);
+        if(sd<3.5){ok=false;break;}
+        score+=Math.min(sd,10)*0.1;
+      }
+      if(!ok)continue;
+      if(score>bestScore){bestScore=score;best={x:x,z:z};}
+      if(t2>18)break; /* good enough, keep spawn snappy */
+    }
+    if(!best){ /* wider deterministic scan before giving up */
+      var radii=[16,20,12,24,28];
+      for(var ri=0;ri<radii.length&&!best;ri++)
+        for(var ai=0;ai<24&&!best;ai++){
+          var sang=baseAng+ai*6.283/24;
+          var sx2=player.x+Math.sin(sang)*radii[ri];
+          var sz2=player.z+Math.cos(sang)*radii[ri];
+          if(sx2<10||sx2>MAP-11||sz2<10||sz2>MAP-11)continue;
+          if(heightAt(sx2,sz2)<WATER+0.4)continue;
+          var clear=true;
+          for(var tj=0;tj<trees.length;tj++){
+            var tdx2=sx2-trees[tj].x,tdz2=sz2-trees[tj].z;
+            var need2=treeRadius(trees[tj])+1.2;
+            if(tdx2*tdx2+tdz2*tdz2<need2*need2){clear=false;break;}
+          }
+          if(clear)best={x:sx2,z:sz2};
+        }
+    }
+    if(!best){ /* last resort: ring point clamped inside the world */
+      var fang=baseAng+i*6.283/count;
+      best={x:clamp(player.x+Math.sin(fang)*16,10,MAP-11),
+        z:clamp(player.z+Math.cos(fang)*16,10,MAP-11)};
+    }
+    var e=makeEnemy(best.x,best.z);
+    e.id=nextEnemyId++;
+    initEnemy(e);
+    e.state='materialise';e.stateT=0.5;
+    e.lastX=player.x;e.lastZ=player.z;
+    e.yaw=Math.atan2(player.x-e.x,-(player.z-e.z));
+    enemies.push(e);spawned.push(e);
+    var by=heightAt(e.x,e.z)+1.2;
+    spawnParticles(e.x,by,e.z,13,10,3.5);
+    spawnParticles(e.x,by,e.z,14,8,2.5);
+    spawnParticles(e.x,by,e.z,1,6,4);
+  }
+  sfx('spawn');
+  return spawned;
+}
 function tryMove(nx,nz){
   nx=clamp(nx,8,MAP-9);nz=clamp(nz,8,MAP-9);
   var curH=heightAt(player.x,player.z);
@@ -870,7 +964,7 @@ function findPath(sx,sz,tx,tz){
   return pts;
 }
 function alertEnemy(e,x,z){
-  if(!e.alive)return;
+  if(!e.alive||e.state==='materialise')return;
   e.lastX=x;e.lastZ=z;e.loseT=0;
   if(e.state==='idle'||e.state==='return'||e.state==='search'){
     e.state='alert';e.stateT=0.22;
@@ -906,7 +1000,8 @@ function directBlocked(e,tx,tz){
     prevH=h;
     for(var j=0;j<trees.length;j++){
       var tdx=trees[j].x-x,tdz=trees[j].z-z;
-      if(tdx*tdx+tdz*tdz<1.2)return true;
+      var tr=treeRadius(trees[j])+0.25;
+      if(tdx*tdx+tdz*tdz<tr*tr)return true;
     }
   }
   return false;
@@ -965,6 +1060,17 @@ function updateFireballs(dt){
         spawnParticles(f.x,f.y+0.2,f.z,13,10,3.5);
         dead=true;break;
       }
+      /* solid trunks block fireballs too: trees are cover */
+      for(var tj=0;tj<trees.length;tj++){
+        var tt=trees[tj],tdx=f.x-tt.x,tdz=f.z-tt.z;
+        if(tdx>1.4||tdx<-1.4||tdz>1.4||tdz<-1.4)continue;
+        var fr=treeRadius(tt)*0.85;
+        if(tdx*tdx+tdz*tdz<fr*fr&&f.y<tt.y+5.2*tt.s){
+          spawnParticles(f.x,f.y+0.2,f.z,13,10,3.5);
+          dead=true;break;
+        }
+      }
+      if(dead)break;
       var py=heightAt(player.x,player.z)+1.15+player.yOff;
       var dx=player.x-f.x,dy=py-f.y,dz=player.z-f.z;
       if(dx*dx+dy*dy+dz*dz<0.85*0.85){
@@ -1001,10 +1107,13 @@ function enemyMove(e,dt){
   else if(axisOk(e.x,nz)){e.z=clamp(nz,8,MAP-9);e.vx*=0.4;}
   else{e.vx*=0.3;e.vz*=0.3;e.repathT=0;}
   for(var i=0;i<trees.length;i++){
-    var t=trees[i],dx2=e.x-t.x,dz2=e.z-t.z,d22=dx2*dx2+dz2*dz2;
-    if(d22<0.72&&d22>0.0001){
+    var t=trees[i],dx2=e.x-t.x,dz2=e.z-t.z;
+    if(dx2>1.9||dx2<-1.9||dz2>1.9||dz2<-1.9)continue;
+    var er=treeRadius(t)+0.15,d22=dx2*dx2+dz2*dz2;
+    if(d22<er*er){
+      if(d22<0.0001){e.x=t.x+er;continue;}
       var d2=Math.sqrt(d22);
-      e.x=t.x+dx2/d2*0.85;e.z=t.z+dz2/d2*0.85;
+      e.x=t.x+dx2/d2*er;e.z=t.z+dz2/d2*er;
     }
   }
   var sp=Math.sqrt(e.vx*e.vx+e.vz*e.vz);
@@ -1020,7 +1129,9 @@ function steerTo(e,tx,tz,speed,dt,usePath){
     if((!e.path||targetMoved)&&e.repathT<=0){
       e.path=findPath(e.x,e.z,tx,tz);
       e.pathIdx=0;e.pathTX=tx;e.pathTZ=tz;
-      e.repathT=0.75+((e.id*29)%5)*0.11;
+      /* stagger harder when shard spawns swell the horde */
+      e.repathT=0.75+((e.id*29)%5)*0.11+
+        Math.max(0,enemies.length-8)*0.03;
     }
     if(e.path&&e.pathIdx<e.path.length){
       var wp=e.path[e.pathIdx];
@@ -1056,7 +1167,15 @@ function updateEnemies(dt,eyeY){
     if(see){e.lastX=player.x;e.lastZ=player.z;e.loseT=0;}
     else if(e.state==='chase'||e.state==='strafe')e.loseT+=dt;
 
-    if(e.state==='stagger'){
+    if(e.state==='materialise'){
+      /* portal-in: visible, glowing, cannot attack yet */
+      e.stateT-=dt;e.vx=0;e.vz=0;
+      faceToward(e,player.x,player.z,4,dt);
+      if(e.stateT<=0){
+        e.state='alert';e.stateT=0.22;
+        e.lastX=player.x;e.lastZ=player.z;e.loseT=0;
+      }
+    }else if(e.state==='stagger'){
       e.stateT-=dt;
       e.vx*=Math.max(0,1-dt*6);e.vz*=Math.max(0,1-dt*6);
       if(e.stateT<=0)e.state='chase';
@@ -1207,31 +1326,40 @@ function update(dt){
   if(groundH<WATER+0.15)speed*=0.45;
   var fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   var rx=Math.cos(player.yaw),rz=Math.sin(player.yaw);
+  var mx=0,mz=0;
   if(mag>0.05){
     var aheadH=heightAt(player.x+fx*fwd*1.4+rx*str*1.4,
                         player.z+fz*fwd*1.4+rz*str*1.4);
     if(aheadH>groundH)speed*=clamp(1-(aheadH-groundH)*0.45,0.35,1);
-    var mx=(fx*fwd+rx*str)*speed*dt,mz=(fz*fwd+rz*str)*speed*dt;
-    if(!tryMove(player.x+mx,player.z+mz)){
-      if(!tryMove(player.x+mx,player.z))tryMove(player.x,player.z+mz);
-    }
+    mx=(fx*fwd+rx*str)*speed*dt;mz=(fz*fwd+rz*str)*speed*dt;
     G.bob+=dt*speed*1.15;
-    /* tree trunk collision: push out */
-    for(var i=0;i<trees.length;i++){
-      var t=trees[i],dx=player.x-t.x,dz=player.z-t.z;
-      var d2=dx*dx+dz*dz;
-      if(d2<0.55&&d2>0.0001){
-        var d=Math.sqrt(d2);
-        player.x=t.x+dx/d*0.75;player.z=t.z+dz/d*0.75;
-      }
-    }
   }
-  /* jump + gravity */
+  /* jump: higher, plus a slight launch forwards. Apex about 1.82
+     units (was 1.21), launch 3.6 u/s mostly facing, blended with
+     current move input so strafing jumps carry sideways too. */
   if((keys[' ']||jumpHeld)&&player.grounded){
-    player.vy=6.4;player.grounded=false;sfx('jump');
+    player.vy=8.2;player.grounded=false;sfx('jump');
+    var mvx=fx*fwd+rx*str,mvz=fz*fwd+rz*str;
+    var lx=fx+mvx*0.55,lz=fz+mvz*0.55;
+    var ll=Math.max(0.001,Math.sqrt(lx*lx+lz*lz));
+    player.lvx=lx/ll*3.6;player.lvz=lz/ll*3.6;
   }
+  /* move + launch, substepped so fast frames cannot tunnel trunks */
+  var dxT=mx+player.lvx*dt,dzT=mz+player.lvz*dt;
+  var distT=Math.sqrt(dxT*dxT+dzT*dzT);
+  var steps=Math.max(1,Math.ceil(distT/0.4));
+  for(var si=0;si<steps;si++){
+    var sx=dxT/steps,sz=dzT/steps;
+    if(!tryMove(player.x+sx,player.z+sz)){
+      if(!tryMove(player.x+sx,player.z))tryMove(player.x,player.z+sz);
+    }
+    collideTreesPlayer(); /* solid trunks, slide around, every frame */
+  }
+  /* launch decays in air, faster once landed: brief momentum */
+  var decay=player.grounded?Math.max(0,1-dt*6):Math.max(0,1-dt*1.6);
+  player.lvx*=decay;player.lvz*=decay;
   if(!player.grounded||player.yOff>0){
-    player.vy-=17*dt;player.yOff+=player.vy*dt;
+    player.vy-=18.5*dt;player.yOff+=player.vy*dt;
     if(player.yOff<=0){player.yOff=0;player.vy=0;player.grounded=true;}
   }
   /* lava burns 3 HP per second while your feet are in it */
@@ -1253,14 +1381,18 @@ function update(dt){
       G.health=Math.min(100,G.health+20);
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
       spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
+      /* every shard answers: shard n spawns n+1 brutes, 7th too,
+         then the win screen shows over the fresh horde */
+      spawnShardBrutes(G.got);
       if(G.got>=7){
         G.mode='won';sfx('win');syncNewValleyBtn();
         if(document.exitPointerLock)document.exitPointerLock();
-      }else showToast('SHARD '+G.got+'/7');
+      }else showToast('THE VALLEY ANSWERS - '+(G.got+1)+' BRUTES');
     }
   });
   updateHealth(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
+  collideTreesPlayer(); /* knockback cannot shove you through a trunk */
   updateParticles(dt);
 }
 /* health lives on enemies: brute orbs +12, valley vials +25,
@@ -1305,7 +1437,7 @@ function updateParticles(dt){
   }
 }
 /* ---------- renderer ---------- */
-var BB_MAX=280;
+var BB_MAX=440; /* 135 trees + up to 43 brutes + glow/fireballs/drops */
 var bbX=new Float32Array(BB_MAX),bbZ=new Float32Array(BB_MAX),
     bbY=new Float32Array(BB_MAX),bbW=new Float32Array(BB_MAX),
     bbH=new Float32Array(BB_MAX),bbD=new Float32Array(BB_MAX),
@@ -1517,7 +1649,8 @@ function render(){
   for(i=0;i<enemies.length;i++){
     var e=enemies[i];
     if(!e.alive)continue;
-    var eFlash=e.flash>0?1:(e.state==='windup'?2:0);
+    var eFlash=e.flash>0?1:
+      ((e.state==='windup'||e.state==='materialise')?2:0);
     pushBB(e.x,e.z,heightAt(e.x,e.z),1.9,2.7,2,eFlash,i,e.phase);
     if(e.state==='windup'&&e.windupKind==='fire'){
       /* raised claw glow, grows through the windup */
@@ -1732,14 +1865,14 @@ function computeLayouts(){
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
     'SPACE JUMP - R RELOAD - M MUTE',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
-    'KILL BRUTES FOR HEALTH - N NEW VALLEY'];
+    'SHARDS SPAWN BRUTES - N NEW VALLEY'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP',
       'R RELOAD - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
-      'KILL BRUTES FOR HEALTH','N NEW VALLEY'];
+      'SHARDS SPAWN BRUTES','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
-      'KILL BRUTES FOR HEALTH - N NEW VALLEY'];
+      'SHARDS SPAWN BRUTES - N NEW VALLEY'];
   var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
   var gap=H>260?10:((short||med)?4:6);
   var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
@@ -2397,6 +2530,7 @@ window.CrystalVale={
   seed:function(){return WORLD_SEED;},
   fireballs:fireballs,spawnFireball:spawnFireball,findPath:findPath,
   alertBrutes:alertBrutes,attackTokenCount:attackTokenCount,
+  treeRadius:treeRadius,spawnShardBrutes:spawnShardBrutes,
   start:startGame,update:update,render:render,fire:fire,
   keys:keys,heightAt:heightAt,
   get W(){return W;},get H(){return H;},get buf32(){return buf32;},

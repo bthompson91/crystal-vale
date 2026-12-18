@@ -971,6 +971,183 @@ function bootFresh(storageData, glMode, search) {
   ok(vial.active, 'health vial respawns after timer');
 }
 
+// 2e. jump launch, solid trees, shard-spawn escalation
+{
+  CV.newValley(1337);
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  // jump from standstill: higher apex + forward launch
+  const sx = CV.player.x, sz = CV.player.z;
+  const fx = Math.sin(CV.player.yaw), fz = -Math.cos(CV.player.yaw);
+  CV.keys[' '] = true;
+  CV.update(1 / 60);
+  CV.keys[' '] = false;
+  let peak = 0;
+  for (let i = 0; i < 90; i++) {
+    CV.update(1 / 60);
+    peak = Math.max(peak, CV.player.yOff);
+  }
+  const fwdDisp = (CV.player.x - sx) * fx + (CV.player.z - sz) * fz;
+  ok(peak > 1.6 && peak < 2.1,
+     'jump apex about 1.82, up from 1.21 (peak ' + peak.toFixed(2) + ')');
+  ok(fwdDisp > 1.0,
+     'jump launches forwards from standstill (' + fwdDisp.toFixed(2) + 'u)');
+  ok(CV.player.grounded && CV.player.yOff === 0,
+     'jump lands and resets');
+  // moving jump carries further than run speed alone
+  CV.teleport(sx, sz);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  CV.keys['w'] = true; CV.keys[' '] = true;
+  CV.update(1 / 60);
+  CV.keys[' '] = false;
+  for (let i = 0; i < 53; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  const runDisp = (CV.player.x - sx) * fx + (CV.player.z - sz) * fz;
+  ok(runDisp > 10.5,
+     'moving jump beats run-only distance (' + runDisp.toFixed(1) + 'u in 0.9s)');
+  // solid trees: drive straight at a trunk, never enter it
+  let tree = null;
+  for (const t of CV.trees) {
+    if (Math.abs(CV.heightAt(t.x, t.z + 6) - t.y) < 1.2 &&
+        CV.heightAt(t.x, t.z + 6) > 1.6) { tree = t; break; }
+  }
+  ok(!!tree, 'tree collision test trunk found');
+  const tr = CV.treeRadius(tree);
+  ok(tr > 0.9 && tr < 1.2, 'trunk radius scale aware (' + tr.toFixed(2) + ')');
+  CV.teleport(tree.x, tree.z + 6);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  CV.setYaw(Math.atan2(tree.x - CV.player.x, -(tree.z - CV.player.z)));
+  CV.keys['w'] = true;
+  let minD = 1e9;
+  for (let i = 0; i < 120; i++) {
+    CV.update(1 / 60);
+    minD = Math.min(minD,
+      Math.hypot(CV.player.x - tree.x, CV.player.z - tree.z));
+  }
+  CV.keys['w'] = false;
+  ok(minD >= tr - 0.01 && CV.player.z > tree.z,
+     'player cannot walk through trunk (min dist ' + minD.toFixed(2) + ')');
+  // slide: offset approach slips around the trunk
+  CV.teleport(tree.x + 0.75, tree.z + 6);
+  CV.setYaw(0); /* yaw 0 faces -z, past the trunk */
+  CV.keys['w'] = true;
+  minD = 1e9;
+  for (let i = 0; i < 180; i++) {
+    CV.update(1 / 60);
+    minD = Math.min(minD,
+      Math.hypot(CV.player.x - tree.x, CV.player.z - tree.z));
+  }
+  CV.keys['w'] = false;
+  ok(CV.player.z < tree.z - 2 && minD >= tr - 0.01,
+     'player slides around trunk, not stuck');
+  // knockback shove into trunk is pushed out next frame, no input
+  CV.teleport(tree.x, tree.z + 0.2);
+  CV.update(1 / 60);
+  ok(Math.hypot(CV.player.x - tree.x, CV.player.z - tree.z) >= tr - 0.01,
+     'knockback into trunk pushed out');
+  // brute does not clip trunk chasing player behind it
+  CV.teleport(tree.x, tree.z - 9);
+  const bt = CV.enemies[0];
+  bt.alive = true; bt.hp = 3; bt.x = tree.x; bt.z = tree.z + 7;
+  bt.homeX = bt.x; bt.homeZ = bt.z; bt.state = 'chase'; bt.stateT = 0;
+  bt.vx = 0; bt.vz = 0; bt.cool = 999; bt.throwCool = 999;
+  bt.lastX = CV.player.x; bt.lastZ = CV.player.z; bt.loseT = 0;
+  bt.path = null; bt.repathT = 0;
+  CV.G.health = 100;
+  minD = 1e9;
+  for (let i = 0; i < 240; i++) {
+    CV.update(1 / 60);
+    if (bt.alive) minD = Math.min(minD,
+      Math.hypot(bt.x - tree.x, bt.z - tree.z));
+  }
+  ok(minD >= tr + 0.1 - 0.05,
+     'brute does not clip trunk (min dist ' + minD.toFixed(2) + ')');
+  // fireball blocked by trunk (trees are cover)
+  CV.fireballs.length = 0;
+  CV.spawnFireball(tree.x, tree.y + 1.5, tree.z + 4, 0, 0, -20, false);
+  for (let i = 0; i < 30; i++) CV.update(1 / 60);
+  ok(CV.fireballs.length === 0, 'fireball blocked by trunk');
+}
+{
+  // shard escalation: shard n spawns n+1 brutes
+  CV.newValley(1337);
+  CV.start();
+  ok(CV.enemies.length === 8, 'run starts with 8 brutes');
+  CV.G.health = 100;
+  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  CV.update(1 / 60);
+  ok(CV.G.got === 1 && CV.enemies.length === 10,
+     'shard 1 spawns exactly 2 brutes');
+  const spawned = CV.enemies.slice(8);
+  ok(spawned.every(e => e.state === 'materialise'),
+     'spawned brutes materialise first');
+  ok(spawned.every(e => {
+    const d = Math.hypot(e.x - CV.player.x, e.z - CV.player.z);
+    return d >= 11 && d <= 29 && CV.heightAt(e.x, e.z) > 1.15 &&
+      CV.trees.every(t => Math.hypot(e.x - t.x, e.z - t.z) >
+        CV.treeRadius(t) + 0.5);
+  }), 'spawn ring valid: distance band, dry, clear of trees');
+  ok(/2 BRUTES/.test(CV.G.toast), 'toast announces spawn count');
+  CV.G.health = 100;
+  for (let i = 0; i < 24; i++) CV.update(1 / 60);
+  ok(CV.G.health === 100, 'materialising brutes cannot attack yet');
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  ok(spawned.every(e => e.state !== 'materialise'),
+     'spawned brutes wake and hunt');
+  // collect through shard 6: 7 more, cumulative 35
+  for (let n = 2; n <= 6; n++) {
+    const before = CV.enemies.length;
+    CV.G.health = 100; CV.G.invulnT = 2;
+    const c = CV.crystals.find(c2 => !c2.taken);
+    CV.teleport(c.x, c.z);
+    CV.update(1 / 60);
+    if (n === 6) ok(CV.enemies.length - before === 7,
+      'shard 6 spawns exactly 7 brutes');
+  }
+  ok(CV.G.got === 6 && CV.enemies.length === 35,
+     'cumulative brutes after shard 6 = 35 (' + CV.enemies.length + ')');
+  // 7th shard spawns 8, then win
+  CV.G.health = 100; CV.G.invulnT = 2;
+  const last = CV.crystals.find(c2 => !c2.taken);
+  CV.teleport(last.x, last.z);
+  CV.update(1 / 60);
+  ok(CV.enemies.length === 43 && CV.state().mode === 'won',
+     'shard 7 spawns 8 brutes then win screen (43 total)');
+  // reset clears spawned brutes
+  CV.start();
+  ok(CV.enemies.length === 8 && CV.G.got === 0,
+     'restart clears spawned brutes');
+  // spawned brute can damage the player
+  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  CV.update(1 / 60);
+  const sb = CV.enemies[8];
+  CV.enemies.forEach(e => { if (e !== sb) e.alive = false; });
+  sb.state = 'chase'; sb.stateT = 0;
+  sb.x = CV.player.x; sb.z = CV.player.z - 13;
+  sb.homeX = sb.x; sb.homeZ = sb.z;
+  sb.cool = 999; sb.throwCool = 0; sb.throwCount = 0;
+  sb.lastX = CV.player.x; sb.lastZ = CV.player.z; sb.loseT = 0;
+  sb.path = null; sb.repathT = 0;
+  CV.G.health = 100; CV.G.invulnT = 0;
+  for (let i = 0; i < 210 && CV.G.health === 100; i++) CV.update(1 / 60);
+  ok(CV.G.health < 100, 'spawned brute fireball damages player');
+  // frame time at max horde, 43 brutes
+  CV.start();
+  for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
+  ok(CV.enemies.length === 43, 'max horde staged at 43 brutes');
+  for (let i = 0; i < 60; i++) { CV.G.invulnT = 9; CV.update(1 / 60); }
+  const t0 = Date.now();
+  for (let i = 0; i < 60; i++) {
+    CV.G.invulnT = 9; CV.G.health = 100;
+    CV.update(1 / 60); CV.render();
+  }
+  const ms = (Date.now() - t0) / 60;
+  console.log('info - update+render at 43 brutes ' + ms.toFixed(2) +
+    ' ms/frame in node (VM CPU throttled; iPhone unverified)');
+  ok(ms < 400, 'max horde frame loop completes in node');
+  ok(CV.attackTokenCount() <= 4, 'attack tokens still cap at 4');
+}
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();
@@ -1082,6 +1259,18 @@ writePng('frame-arrow.png');
   CV.render();
 }
 writePng('frame-health.png');
+
+// spawn shot: shard 6 collect, ring of 7 materialising brutes + toast
+CV.setViewport(1280, 720);
+CV.newValley(1337);
+CV.start();
+CV.enemies.forEach(e => { e.alive = false; });
+CV.G.got = 5;
+CV.crystals.slice(0, 5).forEach(c => { c.taken = true; });
+CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
+CV.update(1 / 60);
+CV.render();
+writePng('frame-spawn.png');
 
 // AI shot: brute windup glow + fireball in flight
 CV.setViewport(1280, 720);

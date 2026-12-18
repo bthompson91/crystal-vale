@@ -19,8 +19,17 @@ Open `index.html`, or play the GitHub Pages build.
 - Desktop: WASD or arrows to move, mouse to look, click to fire,
   Space to jump, R to reload, M to mute.
 - Touch: left stick to move, drag right side to look, FIRE and JUMP buttons.
+- Jumping goes higher and launches you forwards a little, even from
+  a standstill. Strafe as you jump and the launch carries sideways
+  too. Wide lava crossings are jumpable. Tree trunks are solid:
+  you slide around them, brutes do too, and they block fireballs,
+  so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
-- Collect all 7 blood shards. Brutes take 3 hits. The arrow at the
+- Collect all 7 blood shards. Brutes take 3 hits. Every shard
+  escalates: collecting shard number n spawns n+1 fresh brutes in a
+  ring around you, so the 1st shard spawns 2, the 6th spawns 7 and
+  the 7th spawns 8. They materialise glowing for half a second,
+  then hunt you. The arrow at the
   top of the HUD points toward the nearest remaining shard, with its
   distance in metres. Up is ahead, down is behind you.
 - Every load is a new random valley: terrain, lava river, trees,

@@ -63,7 +63,8 @@ Open `index.html`, or play the GitHub Pages build.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
   orb aimed at where you stand, so keep strafing. Fans of three and
-  faster sniper shots mix in, up to four throwers at once, but every
+  faster sniper shots mix in at long range (20% of throws past 18m,
+  longer windup), up to four throwers at once, but every
   throw is telegraphed, nothing homes, and terrain blocks fireballs,
   so cover works. Up close they lunge instead. Lose them and they
   search your last known spot, then head home. They path around

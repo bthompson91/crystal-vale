@@ -456,6 +456,67 @@ aiReset();
   ok(maxBalls === 3 && spread > 0.2,
      'fan spread throws 3 fireballs with gaps (spread ' + spread.toFixed(2) + ')');
 }
+// sniper reachable at long range: 20% roll before fan
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 22);
+  e.speedMul = 1; e.throwKind = '';
+  CV.setThrowRoll(() => 0.1);
+  ok(CV.pickThrowKind(e, 22) === 'sniper',
+     'forced roll picks sniper at 22u');
+  CV.fireballs.length = 0;
+  CV.throwFireballs(e);
+  const f = CV.fireballs[0];
+  ok(CV.fireballs.length === 1 && f.sniper &&
+     Math.abs(Math.hypot(f.vx, f.vz) - 26) < 0.01,
+     'sniper single fireball at 26 u/s');
+  // longer windup cue for sniper
+  e.state = 'chase'; e.throwCool = 0; e.throwKind = '';
+  e.x = arenaSpot.x; e.z = arenaSpot.z - 22;
+  for (let i = 0; i < 30 && e.state !== 'windup'; i++) CV.update(1 / 60);
+  ok(e.state === 'windup' && e.throwKind === 'sniper' && e.stateT >= 0.5,
+     'sniper windup longer cue (' + e.stateT.toFixed(2) + 's)');
+  // roll over 0.2 at long range falls through to fan
+  CV.setThrowRoll(() => 0.5);
+  ok(CV.pickThrowKind(e, 22) === 'fan', 'long range non-sniper roll is fan');
+  CV.fireballs.length = 0; e.throwKind = '';
+  e.x = arenaSpot.x; e.z = arenaSpot.z - 22;
+  CV.throwFireballs(e);
+  ok(CV.fireballs.length === 3 && !CV.fireballs[0].sniper,
+     'fan still throws 3 at long range');
+  // close range never sniper, normal throw
+  CV.setThrowRoll(() => 0.1);
+  e.throwCount = 0; CV.G.stillT = 0;
+  ok(CV.pickThrowKind(e, 10) === 'normal', 'close range throw is normal');
+  CV.fireballs.length = 0; e.throwKind = '';
+  e.x = arenaSpot.x; e.z = arenaSpot.z - 10;
+  CV.throwFireballs(e);
+  ok(CV.fireballs.length === 1 && !CV.fireballs[0].sniper &&
+     Math.abs(Math.hypot(CV.fireballs[0].vx, CV.fireballs[0].vz) - 20) < 0.01,
+     'normal fireball at 20 u/s');
+  // sniper speed scales with mutation
+  const sniperSpeed = (mul) => {
+    e.speedMul = mul; e.throwKind = 'sniper';
+    e.x = arenaSpot.x; e.z = arenaSpot.z - 22;
+    CV.fireballs.length = 0;
+    CV.throwFireballs(e);
+    return Math.hypot(CV.fireballs[0].vx, CV.fireballs[0].vz);
+  };
+  ok(Math.abs(sniperSpeed(1.5) - 39) < 0.01 &&
+     Math.abs(sniperSpeed(0.75) - 19.5) < 0.01,
+     'sniper speed fast 39 slow 19.5 u/s');
+  e.speedMul = 1;
+  // strafe dodges sniper at long range
+  aiReset();
+  const e2 = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 22);
+  e2.speedMul = 1; e2.throwKind = 'sniper';
+  CV.throwFireballs(e2);
+  CV.keys['d'] = true;
+  for (let i = 0; i < 120 && CV.fireballs.length; i++) CV.update(1 / 60);
+  CV.keys['d'] = false;
+  ok(CV.G.health === 100, 'strafe dodges sniper at 22u');
+  CV.setThrowRoll(null);
+}
 // attack tokens cap simultaneous throwers at 4
 aiReset();
 {
@@ -1321,6 +1382,7 @@ function bootFresh(storageData, glMode, search) {
      'dash cannot tunnel trunk (min dist ' + dMin.toFixed(2) + ')');
 
   // shard brute respawn: forced success, delay, ring position
+  CV.setLightningRoll(() => 0.9); /* no mini spawns during long sim */
   CV.start();
   CV.enemies.forEach(e => { e.alive = false; });
   CV.spawnShardBrutes(0);
@@ -1365,6 +1427,7 @@ function bootFresh(storageData, glMode, search) {
   CV.fire();
   ok(!home.alive && CV.pendingRespawns.length === 0,
      'home brute death never respawns');
+  CV.setLightningRoll(null);
   // cap 45 alive: respawn delays instead of spawning over cap
   CV.start();
   for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
@@ -1508,6 +1571,7 @@ function bootFresh(storageData, glMode, search) {
   ok(spawnedMinis === 6 && CV.aliveMinis() === 6,
      'mini cap 6 alive respected');
   // mini seeks and melees, never throws
+  CV.setLightningRoll(() => 0.9); /* lightning must not claim it mid-test */
   CV.start();
   CV.enemies.forEach(e => { e.alive = false; });
   mini = CV.spawnMiniBrute();
@@ -1521,6 +1585,7 @@ function bootFresh(storageData, glMode, search) {
   }
   ok(CV.G.health === 95 && !sawFireball,
      'mini seeks player, melee 5 damage, no fireballs');
+  CV.setLightningRoll(null);
   CV.start();
   ok(CV.aliveMinis() === 0 && CV.enemies.length === 10,
      'restart clears minis back to 10 home');

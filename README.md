@@ -102,3 +102,5 @@ win, death, zoom-lock and palette assertions, plus aspect/FOV/layout
 checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
+
+Latest: jump launch, solid trees, and shard spawns (shard n spawns n+1 brutes).

@@ -157,6 +157,38 @@ CV.teleport(e2.x + 1.5, e2.z);
 for (let i = 0; i < 200 && CV.state().mode === 'playing'; i++) CV.update(1 / 60);
 ok(CV.state().mode === 'dead', 'enemy melee can kill player');
 
+// lava burns 3 HP per second, dry land and jumping over do not
+CV.start();
+CV.enemies.forEach(e => { e.alive = false; });
+let lavaSpot = null, drySpot = null;
+for (let z = 20; z < 236 && (!lavaSpot || !drySpot); z += 2) {
+  for (let x = 20; x < 236; x += 2) {
+    const h = CV.heightAt(x, z);
+    if (!lavaSpot && h < 0.9) lavaSpot = { x, z };
+    if (!drySpot && h > 3) drySpot = { x, z };
+  }
+}
+ok(!!lavaSpot && !!drySpot, 'lava and dry test spots found');
+CV.teleport(lavaSpot.x, lavaSpot.z);
+CV.player.yOff = 0; CV.player.vy = 0; CV.player.grounded = true;
+CV.G.health = 100;
+for (let i = 0; i < 61; i++) CV.update(1 / 60);
+ok(CV.state().health === 97, 'lava burns 3 HP in one second (health ' + CV.state().health + ')');
+CV.teleport(drySpot.x, drySpot.z);
+CV.player.yOff = 0; CV.player.vy = 0; CV.player.grounded = true;
+CV.G.health = 100;
+for (let i = 0; i < 60; i++) CV.update(1 / 60);
+ok(CV.state().health === 100, 'dry land does not burn');
+CV.teleport(lavaSpot.x, lavaSpot.z);
+CV.player.yOff = 3; CV.player.vy = 0; CV.player.grounded = false;
+CV.G.health = 100;
+CV.update(0.2);
+ok(CV.state().health === 100, 'jumping over lava does not burn');
+CV.player.yOff = 0; CV.player.vy = 0; CV.player.grounded = true;
+CV.G.health = 2;
+CV.update(1);
+ok(CV.state().mode === 'dead' && CV.state().health === 0, 'lava can kill player');
+
 // render timing (node, indicative only)
 CV.start();
 CV.keys['w'] = true;

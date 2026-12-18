@@ -18,7 +18,7 @@ Open `index.html`, or play the GitHub Pages build.
 - Desktop: WASD or arrows to move, mouse to look, click to fire,
   Space to jump, R to reload, M to mute.
 - Touch: left stick to move, drag right side to look, FIRE and JUMP buttons.
-- Wading through lava slows you down. Steep slopes slow or block you.
+- Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
 - Collect all 7 blood shards. Brutes take 3 hits and hit back up close.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
 - The view adapts to the screen: tall phone, square, widescreen and

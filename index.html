@@ -375,7 +375,7 @@ function rectDither(x,y,w,h,col,amt){
 
 /* ---------- game state ---------- */
 var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:12,mag:12,
-  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,toast:'',toastT:0,
+  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0};
 var particles=[];
@@ -387,7 +387,7 @@ function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
   player.yawRaw=-0.42;player.yaw=snappedYaw(); /* face lava + first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
-  G.reloadT=0;G.fireT=0;G.hurt=0;G.toast='';G.toastT=0;
+  G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.toast='';G.toastT=0;
   crystals.forEach(function(c){c.taken=false;});
   enemies.forEach(function(e){e.x=e.homeX;e.z=e.homeZ;e.hp=3;e.alive=true;e.flash=0;e.cool=0;});
   particles.length=0;
@@ -426,6 +426,7 @@ function sfx(name){
   else if(name==='pickup'){beep(392,392,0.1,'square',0.06);
     setTimeout(function(){beep(587,587,0.14,'square',0.06);},80);}
   else if(name==='hurt')beep(110,45,0.2,'sawtooth',0.09);
+  else if(name==='lava')beep(90,50,0.09,'sawtooth',0.05);
   else if(name==='reload')beep(140,90,0.12,'square',0.05);
   else if(name==='jump')beep(140,90,0.1,'sine',0.04);
   else if(name==='win'){[196,262,392,523].forEach(function(f,i){
@@ -498,9 +499,9 @@ function fire(){
   }
   if(G.ammo<=0)startReload();
 }
-function damagePlayer(n){
+function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
-  G.health-=n;G.hurt=0.45;sfx('hurt');
+  G.health-=n;G.hurt=0.45;if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
     if(document.exitPointerLock)document.exitPointerLock();}
 }
@@ -568,6 +569,15 @@ function update(dt){
     player.vy-=17*dt;player.yOff+=player.vy*dt;
     if(player.yOff<=0){player.yOff=0;player.vy=0;player.grounded=true;}
   }
+  /* lava burns 3 HP per second while your feet are in it */
+  var feetH=heightAt(player.x,player.z)+player.yOff;
+  if(feetH<WATER){
+    G.lavaAcc+=dt*3;
+    G.hurt=Math.max(G.hurt,0.25);
+    while(G.lavaAcc>=1&&G.mode==='playing'){
+      G.lavaAcc-=1;damagePlayer(1,true);sfx('lava');
+    }
+  }else G.lavaAcc=0;
   if(firing)fire();
   /* crystals */
   crystals.forEach(function(c){

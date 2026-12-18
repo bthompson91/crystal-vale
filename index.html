@@ -54,6 +54,10 @@
   #btnJump{right:calc(108px + env(safe-area-inset-right));
     bottom:calc(20px + env(safe-area-inset-bottom));
     width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px)}
+  #btnDash{right:calc(16px + env(safe-area-inset-right));
+    bottom:calc(116px + env(safe-area-inset-bottom));
+    width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px)}
+  .tbtn.cool{opacity:.35}
   #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;border-radius:50%;
     border:3px solid rgba(255,120,40,.55);background:rgba(10,6,8,.3);touch-action:none;pointer-events:none}
   #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;
@@ -82,6 +86,7 @@
 <div id="stick"><div id="nub"></div></div>
 <div class="tbtn" id="btnFire">FIRE</div>
 <div class="tbtn" id="btnJump">JUMP</div>
+<div class="tbtn" id="btnDash">DASH</div>
 <script>
 'use strict';
 /* Crystal Vale - voxel-space FPS prototype.
@@ -260,7 +265,8 @@ function buildWorld(seed){
       avoid,k===0?24:25,side));
   }
   ENEMY_SPOTS.length=0;
-  for(k=1;k<7;k++){
+  /* 10 home brutes: one guarding each shard, three roaming */
+  for(k=0;k<7;k++){
     var cs=CRYSTAL_SPOTS[k],placed=null;
     for(var t=0;t<60&&!placed;t++){
       var ang=layoutRng()*6.283,dist=7+layoutRng()*4;
@@ -273,6 +279,8 @@ function buildWorld(seed){
     ENEMY_SPOTS.push(placed||{x:clamp(cs.x+8,16,MAP-17),z:cs.z+5});
   }
   ENEMY_SPOTS.push(chooseSpot(145,165,9,22,
+    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
+  ENEMY_SPOTS.push(chooseSpot(105,125,9,22,
     [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
   ENEMY_SPOTS.push(chooseSpot(68,90,9,22,
     [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
@@ -386,7 +394,28 @@ function initialSeed(){
   return 1000+Math.floor(Math.random()*899000);
 }
 function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
-  flash:0,cool:0,phase:rng()*6.28,id:0};}
+  flash:0,cool:0,phase:rng()*6.28,id:0,shard:false};}
+/* shard brutes: 25% chance to return once, 20s later, chain rolls
+   again on the next death. Home brutes never respawn. */
+var pendingRespawns=[];
+var respawnRollFn=null; /* harness hook to force the roll */
+function rollRespawn(){
+  return respawnRollFn?respawnRollFn():rng()<0.25;
+}
+function aliveBrutes(){
+  var n=0;
+  enemies.forEach(function(e){if(e.alive)n++;});
+  return n;
+}
+function updateRespawns(dt){
+  for(var i=pendingRespawns.length-1;i>=0;i--){
+    pendingRespawns[i].t-=dt;
+    if(pendingRespawns[i].t>0)continue;
+    if(aliveBrutes()>=45){pendingRespawns[i].t=2;continue;} /* cap: retry */
+    pendingRespawns.splice(i,1);
+    spawnShardBrutes(0); /* one brute, ring + materialise + portal sound */
+  }
+}
 function initEnemy(e){
   e.x=e.homeX;e.z=e.homeZ;e.hp=3;e.alive=true;e.flash=0;e.cool=0;
   e.state='idle';e.stateT=0;e.vx=0;e.vz=0;
@@ -585,29 +614,43 @@ function rectDither(x,y,w,h,col,amt){
 
 /* ---------- game state ---------- */
 var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:12,mag:12,
-  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,toast:'',toastT:0,
+  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
-  lvx:0,lvz:0}; /* jump launch velocity, decays in air and on landing */
-var nextEnemyId=8;
+  lvx:0,lvz:0,airJumps:0,jumpWas:false,
+  dashT:0,dashCool:0,dvx:0,dvz:0,dashWas:false};
+  /* lvx/lvz: jump launch velocity, decays in air and on landing.
+     airJumps: double jumps used since leaving the ground (max 1).
+     jumpWas: edge trigger, holding jump cannot fire the double. */
+var nextEnemyId=10;
 var particles=[];
 var keys={};
 var stickVec={x:0,y:0,active:false};
-var firing=false,jumpHeld=false;
+var firing=false,jumpHeld=false,dashHeld=false;
+var dashBtnEl=document.getElementById('btnDash');
+function syncDashBtn(){
+  if(!dashBtnEl||!dashBtnEl.classList)return;
+  if(player.dashCool>0)dashBtnEl.classList.add('cool');
+  else dashBtnEl.classList.remove('cool');
+}
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
   player.lvx=0;player.lvz=0;player.grounded=true;
+  player.airJumps=0;player.jumpWas=false;
+  player.dashT=0;player.dashCool=0;player.dvx=0;player.dvz=0;
+  player.dashWas=false;syncDashBtn();
   player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
-  G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.toast='';G.toastT=0;
+  G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;
   crystals.forEach(function(c){c.taken=false;});
   enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
   nextEnemyId=enemies.length;
   enemies.forEach(function(e){initEnemy(e);});
   healthDrops.length=0;
+  pendingRespawns.length=0;
   healthPickups.forEach(function(h){h.active=true;h.respawnT=0;
     h.y=heightAt(h.x,h.z);});
   fireballs.length=0;
@@ -683,6 +726,9 @@ function sfx(name){
   else if(name==='lunge')beep(140,60,0.16,'sawtooth',0.07);
   else if(name==='reload')beep(140,90,0.12,'square',0.05);
   else if(name==='jump')beep(140,90,0.1,'sine',0.04);
+  else if(name==='jump2')beep(240,430,0.12,'sine',0.05);
+  else if(name==='dash')beep(900,180,0.18,'sawtooth',0.04);
+  else if(name==='dashReady')beep(660,880,0.07,'sine',0.03);
   else if(name==='spawn'){beep(70,340,0.45,'sawtooth',0.06);
     setTimeout(function(){beep(110,55,0.3,'square',0.05);},120);}
   else if(name==='win'){[196,262,392,523].forEach(function(f,i){
@@ -761,6 +807,7 @@ function fire(){
     spawnParticles(best.x,by,best.z,1,8,4);
     if(best.hp<=0){
       best.alive=false;G.kills++;sfx('kill');
+      if(best.shard&&rollRespawn())pendingRespawns.push({t:20});
       healthDrops.push({x:best.x,z:best.z,
         y:heightAt(best.x,best.z),t:0,amount:12});
       spawnParticles(best.x,by,best.z,13,20,6);
@@ -781,6 +828,7 @@ function fire(){
 }
 function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
+  if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
   G.health-=n;G.hurt=0.45;if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
     syncNewValleyBtn();
@@ -859,6 +907,7 @@ function spawnShardBrutes(n){
         z:clamp(player.z+Math.cos(fang)*16,10,MAP-11)};
     }
     var e=makeEnemy(best.x,best.z);
+    e.shard=true;
     e.id=nextEnemyId++;
     initEnemy(e);
     e.state='materialise';e.stateT=0.5;
@@ -1306,6 +1355,12 @@ function update(dt){
   if(G.hitmark>0)G.hitmark-=dt;
   if(G.hurt>0)G.hurt-=dt;
   if(G.invulnT>0)G.invulnT-=dt;
+  if(player.dashT>0)player.dashT-=dt;
+  if(player.dashCool>0){
+    player.dashCool-=dt;
+    if(player.dashCool<=0){player.dashCool=0;sfx('dashReady');}
+    syncDashBtn();
+  }
   if(G.toastT>0)G.toastT-=dt;
   G.recoil=Math.max(0,G.recoil-dt*7);
   if(G.reloadT>0){G.reloadT-=dt;if(G.reloadT<=0)G.ammo=G.mag;}
@@ -1336,16 +1391,50 @@ function update(dt){
   }
   /* jump: higher, plus a slight launch forwards. Apex about 1.82
      units (was 1.21), launch 3.6 u/s mostly facing, blended with
-     current move input so strafing jumps carry sideways too. */
-  if((keys[' ']||jumpHeld)&&player.grounded){
-    player.vy=8.2;player.grounded=false;sfx('jump');
+     current move input so strafing jumps carry sideways too.
+     Double jump: one extra midair jump on a fresh press (holding
+     jump does not fire it), vy 7.6 plus a 3.2 u/s launch refresh,
+     particle burst and a higher sound. Landing resets it. Leaving
+     the ground without jumping keeps the double jump available. */
+  var jumpIn=!!(keys[' ']||jumpHeld);
+  var jumpPressed=jumpIn&&!player.jumpWas;
+  player.jumpWas=jumpIn;
+  if(player.grounded)player.airJumps=0;
+  if(jumpPressed&&(player.grounded||player.airJumps<1)){
+    var dbl=!player.grounded;
+    if(dbl)player.airJumps++;
+    player.vy=dbl?7.6:8.2;player.grounded=false;
+    sfx(dbl?'jump2':'jump');
     var mvx=fx*fwd+rx*str,mvz=fz*fwd+rz*str;
     var lx=fx+mvx*0.55,lz=fz+mvz*0.55;
     var ll=Math.max(0.001,Math.sqrt(lx*lx+lz*lz));
-    player.lvx=lx/ll*3.6;player.lvz=lz/ll*3.6;
+    var launch=dbl?3.2:3.6;
+    player.lvx=lx/ll*launch;player.lvz=lz/ll*launch;
+    if(dbl)spawnParticles(player.x,groundH+player.yOff+0.15,player.z,14,10,4);
   }
+  /* dash: one charge, 0.22s at 30 u/s (about 2.7x run), refresh
+     2.5s from activation. Direction is move input, else facing.
+     Ground and air, gravity softened while air dashing, brief
+     i-frames via damagePlayer. Shift or DASH button, edge fired. */
+  var dashIn=!!(keys['shift']||dashHeld);
+  var dashPressed=dashIn&&!player.dashWas;
+  player.dashWas=dashIn;
+  if(dashPressed&&player.dashCool<=0&&player.dashT<=0){
+    var ddx=fx*fwd+rx*str,ddz=fz*fwd+rz*str;
+    var ddl=Math.sqrt(ddx*ddx+ddz*ddz);
+    if(ddl<0.05){ddx=fx;ddz=fz;ddl=1;}
+    player.dvx=ddx/ddl*30;player.dvz=ddz/ddl*30;
+    player.dashT=0.22;player.dashCool=2.5;
+    G.invulnT=Math.max(G.invulnT,0.25);
+    G.recoil=Math.max(G.recoil,0.6); /* gun dip */
+    sfx('dash');syncDashBtn();
+    spawnParticles(player.x,groundH+player.yOff+0.6,player.z,14,8,3);
+  }
+  if(player.dashT>0)
+    spawnParticles(player.x,groundH+player.yOff+0.6,player.z,14,2,1.5);
   /* move + launch, substepped so fast frames cannot tunnel trunks */
-  var dxT=mx+player.lvx*dt,dzT=mz+player.lvz*dt;
+  var dxT=mx+player.lvx*dt+(player.dashT>0?player.dvx*dt:0),
+      dzT=mz+player.lvz*dt+(player.dashT>0?player.dvz*dt:0);
   var distT=Math.sqrt(dxT*dxT+dzT*dzT);
   var steps=Math.max(1,Math.ceil(distT/0.4));
   for(var si=0;si<steps;si++){
@@ -1359,8 +1448,10 @@ function update(dt){
   var decay=player.grounded?Math.max(0,1-dt*6):Math.max(0,1-dt*1.6);
   player.lvx*=decay;player.lvz*=decay;
   if(!player.grounded||player.yOff>0){
-    player.vy-=18.5*dt;player.yOff+=player.vy*dt;
-    if(player.yOff<=0){player.yOff=0;player.vy=0;player.grounded=true;}
+    player.vy-=(player.dashT>0?6:18.5)*dt; /* air dash carries */
+    player.yOff+=player.vy*dt;
+    if(player.yOff<=0){player.yOff=0;player.vy=0;player.grounded=true;
+      player.airJumps=0;}
   }
   /* lava burns 3 HP per second while your feet are in it */
   var feetH=heightAt(player.x,player.z)+player.yOff;
@@ -1371,6 +1462,13 @@ function update(dt){
       G.lavaAcc-=1;damagePlayer(1,true);sfx('lava');
     }
   }else G.lavaAcc=0;
+  /* overheal trickles back to 100 at 3 HP per second, 1 HP ticks
+     like lava but not hurting: no flash, no sound, stops at 100 */
+  if(G.health>100){
+    G.overAcc+=dt*3;
+    while(G.overAcc>=1&&G.health>100){G.overAcc-=1;G.health--;}
+    if(G.health<=100)G.overAcc=0;
+  }else G.overAcc=0;
   if(firing)fire();
   /* crystals */
   crystals.forEach(function(c){
@@ -1378,7 +1476,7 @@ function update(dt){
     var dx=c.x-player.x,dz=c.z-player.z;
     if(dx*dx+dz*dz<2.9){
       c.taken=true;G.got++;G.shock=0;sfx('pickup');
-      G.health=Math.min(100,G.health+20);
+      G.health=Math.min(200,G.health+20); /* overheal cap 200 */
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
       spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
       /* every shard answers: shard n spawns n+1 brutes, 7th too,
@@ -1391,15 +1489,17 @@ function update(dt){
     }
   });
   updateHealth(dt);
+  updateRespawns(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
   collideTreesPlayer(); /* knockback cannot shove you through a trunk */
   updateParticles(dt);
 }
 /* health lives on enemies: brute orbs +12, valley vials +25,
-   shards +20. Full health leaves pickups where they are. */
+   shards +20. Overheal cap 200, decays to 100 at 3 HP/s.
+   Only a full 200 leaves pickups where they are. */
 function healPlayer(amount,label){
-  if(G.health>=100)return false;
-  G.health=Math.min(100,G.health+amount);
+  if(G.health>=200)return false;
+  G.health=Math.min(200,G.health+amount);
   sfx('heal');
   showToast(label);
   spawnParticles(player.x,heightAt(player.x,player.z)+1.2,player.z,15,10,3);
@@ -1437,7 +1537,7 @@ function updateParticles(dt){
   }
 }
 /* ---------- renderer ---------- */
-var BB_MAX=440; /* 135 trees + up to 43 brutes + glow/fireballs/drops */
+var BB_MAX=440; /* 135 trees + up to 45 brutes + glow/fireballs/drops */
 var bbX=new Float32Array(BB_MAX),bbZ=new Float32Array(BB_MAX),
     bbY=new Float32Array(BB_MAX),bbW=new Float32Array(BB_MAX),
     bbH=new Float32Array(BB_MAX),bbD=new Float32Array(BB_MAX),
@@ -1823,7 +1923,9 @@ function computeLayouts(){
   L.ammo=layBox(boxes,'ammo',W-ammoW,barH+1,ammoW,ammoH);
   L.arrowY=barH+2;
   layBox(boxes,'shardarrow',W/2-41,L.arrowY,82,15);
-  L.mutedX=5;L.mutedY=barH+3;
+  L.dashX=5;L.dashY=barH+3;L.dashW=52;
+  layBox(boxes,'dash',L.dashX,L.dashY,L.dashW,7);
+  L.mutedX=5;L.mutedY=barH+12;
   layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',1),5);
   L.toastScale=fitScale('FIND 7 BLOOD SHARDS',W-24,2);
   var toastW=Math.min(W-12,textW('FIND 7 BLOOD SHARDS',L.toastScale)+12);
@@ -1863,16 +1965,17 @@ function computeLayouts(){
   var subScale=fitScale('FIND 7 BLOOD SHARDS',panelW-16,short?1:2);
   var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
-    'SPACE JUMP - R RELOAD - M MUTE',
+    'SPACE JUMP X2 - SHIFT DASH',
+    'R RELOAD - M MUTE',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
-    'SHARDS SPAWN BRUTES - N NEW VALLEY'];
+    'SHARD BRUTES MAY RETURN - N NEW VALLEY'];
   if(textW(controls[0],1)>panelW-12)
-    controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP',
-      'R RELOAD - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
-      'SHARDS SPAWN BRUTES','N NEW VALLEY'];
+    controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
+      'SHIFT DASH - R RELOAD','M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
+      'SHARD BRUTES MAY RETURN','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
-      'SHARDS SPAWN BRUTES - N NEW VALLEY'];
+      'SHARD BRUTES MAY RETURN - N NEW VALLEY'];
   var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
   var gap=H>260?10:((short||med)?4:6);
   var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
@@ -2001,7 +2104,12 @@ function drawViewmodelAndHud(){
   var hpW=Math.round((L.barW-2)*clamp(G.health,0,100)/100);
   rect(L.barX+1,barY+1,hpW,barH2-2,
     G.health<=25&&Math.sin(G.time*8)>0?15:1);
-  drawText(L.healthX,L.hpY,String(Math.ceil(G.health)),s,3);
+  if(G.health>100){ /* overheal overflow strip over the base bar */
+    var overW=Math.round((L.barW-2)*clamp(G.health-100,0,100)/100);
+    rect(L.barX+1,barY+1,overW,2,14);
+  }
+  drawText(L.healthX,L.hpY,String(Math.ceil(G.health)),s,
+    G.health>100?14:3);
   drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,1);
   drawText(L.countX,L.countY,G.got+'/7',s,3);
   drawText(L.killsX,L.killsY,'KILLS '+G.kills,s,3);
@@ -2012,6 +2120,12 @@ function drawViewmodelAndHud(){
   rect(L.ammo.x,L.ammo.y+L.ammo.h-1,L.ammo.w,1,1);
   drawText(W-6,L.ammo.y+3,ammoTxt,s,
     G.ammo<=3&&G.reloadT<=0?1:14,'r');
+  /* dash refresh: label + bar, bright when ready */
+  drawText(L.dashX,L.dashY,'DASH',1,player.dashCool>0?13:15);
+  rect(L.dashX+18,L.dashY+1,32,4,9);
+  var dashFrac=player.dashCool>0?1-player.dashCool/2.5:1;
+  rect(L.dashX+18,L.dashY+1,Math.round(32*dashFrac),4,
+    player.dashCool>0?2:15);
   if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
   drawShardArrow(L);
   if(G.toastT>0&&G.mode==='playing'){
@@ -2379,7 +2493,8 @@ window.addEventListener('keydown',function(ev){
   if((k==='enter'||k===' ')&&G.mode!=='playing')startGame();
 });
 window.addEventListener('keyup',function(ev){keys[ev.key.toLowerCase()]=false;});
-window.addEventListener('blur',function(){keys={};firing=false;});
+window.addEventListener('blur',function(){keys={};firing=false;
+  jumpHeld=false;dashHeld=false;});
 function tryPointerLock(){
   if(canvas.requestPointerLock&&!('ontouchstart'in window)){
     try{
@@ -2477,6 +2592,7 @@ bindButton('btnFire',function(){
   firing=true;fire();
 },function(){firing=false;});
 bindButton('btnJump',function(){jumpHeld=true;},function(){jumpHeld=false;});
+bindButton('btnDash',function(){dashHeld=true;},function(){dashHeld=false;});
 /* zoom lock: no pinch, no double-tap zoom, no dblclick zoom */
 ['gesturestart','gesturechange','gestureend'].forEach(function(name){
   document.addEventListener(name,function(ev){ev.preventDefault();},{passive:false});
@@ -2532,6 +2648,9 @@ window.CrystalVale={
   alertBrutes:alertBrutes,attackTokenCount:attackTokenCount,
   treeRadius:treeRadius,spawnShardBrutes:spawnShardBrutes,
   start:startGame,update:update,render:render,fire:fire,
+  damagePlayer:damagePlayer,particles:particles,
+  pendingRespawns:pendingRespawns,rollRespawn:rollRespawn,
+  setRespawnRoll:function(fn){respawnRollFn=fn;},
   keys:keys,heightAt:heightAt,
   get W(){return W;},get H(){return H;},get buf32(){return buf32;},
   get depthBuf(){return depthBuf;},

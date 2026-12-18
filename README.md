@@ -1,7 +1,7 @@
 # Crystal Vale
 
 Voxel-space browser FPS prototype. One scorched valley, one lava flow,
-7 blood shards, horned hell brutes guarding them.
+7 blood shards, 10 horned hell brutes guarding them.
 
 Built on the principles of
 [monteslu/retro-3d-ridge](https://github.com/monteslu/retro-3d-ridge):
@@ -17,11 +17,18 @@ art, no borrowed game assets.
 Open `index.html`, or play the GitHub Pages build.
 
 - Desktop: WASD or arrows to move, mouse to look, click to fire,
-  Space to jump, R to reload, M to mute.
-- Touch: left stick to move, drag right side to look, FIRE and JUMP buttons.
+  Space to jump (twice for double jump), Shift to dash, R to reload,
+  M to mute.
+- Touch: left stick to move, drag right side to look, FIRE, JUMP and DASH buttons.
 - Jumping goes higher and launches you forwards a little, even from
   a standstill. Strafe as you jump and the launch carries sideways
-  too. Wide lava crossings are jumpable. Tree trunks are solid:
+  too. Press jump again in midair to double jump, with its own
+  launch. Holding jump does not fire the double; release and press
+  again. Wide lava crossings are jumpable.
+- Dash (Shift or the DASH button) bursts you in your move direction,
+  or facing if standing still, on the ground or in the air. One
+  charge, refreshes in 2.5 seconds; the HUD bar and the button show
+  when it is back. You are briefly untouchable mid-dash. Tree trunks are solid:
   you slide around them, brutes do too, and they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
@@ -29,7 +36,9 @@ Open `index.html`, or play the GitHub Pages build.
   escalates: collecting shard number n spawns n+1 fresh brutes in a
   ring around you, so the 1st shard spawns 2, the 6th spawns 7 and
   the 7th spawns 8. They materialise glowing for half a second,
-  then hunt you. The arrow at the
+  then hunt you. Shard brutes have a 25% chance of respawning about
+  20 seconds after you kill them, and the roll repeats each death.
+  The 10 home brutes stay dead. The arrow at the
   top of the HUD points toward the nearest remaining shard, with its
   distance in metres. Up is ahead, down is behind you.
 - Every load is a new random valley: terrain, lava river, trees,
@@ -40,7 +49,10 @@ Open `index.html`, or play the GitHub Pages build.
 - Health lives on the enemies. Killing a brute drops a glowing orb
   worth +12 HP, gone after 20 seconds. Three health vials (+25 HP)
   sit in each valley and respawn 30 seconds after pickup. Each blood
-  shard also heals +20 HP. Full health leaves pickups in place.
+  shard also heals +20 HP. Healing can overheal past 100, up to
+  200. Overheal trickles back down to 100 at 3 HP per second; it
+  does not hurt, it just fades. Only a full 200 leaves pickups in
+  place.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
   orb aimed at where you stand, so keep strafing. Fans of three and
@@ -103,4 +115,4 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: jump launch, solid trees, and shard spawns (shard n spawns n+1 brutes).
+Latest: double jump, overheal to 200, dash with 2.5s refresh, 10 home brutes, shard brutes 25% respawn.

@@ -87,7 +87,7 @@ ok(!!CV, 'boots and exposes CrystalVale');
 ok(CV.state().mode === 'menu', 'starts in menu');
 ok(CV.state().trees >= 100, 'trees >= 100 (' + CV.state().trees + ')');
 ok(CV.crystals.length === 7, '7 blood shards');
-ok(CV.enemies.length === 8, '8 enemies');
+ok(CV.enemies.length === 10, '10 home enemies');
 
 function frameStats() {
   const seen = new Set();
@@ -875,7 +875,7 @@ function bootFresh(storageData, glMode, search) {
     CV.newValley(seed);
     const bad = (why) => { allValid = false; worst = seed + ':' + why; };
     if (CV.crystals.length !== 7) bad('shard count');
-    if (CV.enemies.length !== 8) bad('brute count');
+    if (CV.enemies.length !== 10) bad('brute count');
     if (CV.healthPickups.length !== 3) bad('health count');
     if (CV.trees.length < 100) bad('tree count ' + CV.trees.length);
     if (CV.heightAt(CV.spawn.x, CV.spawn.z) <= 1.15) bad('spawn in lava');
@@ -898,7 +898,16 @@ function bootFresh(storageData, glMode, search) {
       if (CV.heightAt(e.homeX, e.homeZ) <= 1.15) bad('brute in lava');
       if (Math.hypot(e.homeX - CV.spawn.x, e.homeZ - CV.spawn.z) < 18)
         bad('brute on spawn');
+      for (const t of CV.trees)
+        if (Math.hypot(e.homeX - t.x, e.homeZ - t.z) < 3)
+          bad('brute home in tree');
     }
+    for (let i = 0; i < CV.enemies.length; i++)
+      for (let j = i + 1; j < CV.enemies.length; j++) {
+        const d = Math.hypot(CV.enemies[i].homeX - CV.enemies[j].homeX,
+          CV.enemies[i].homeZ - CV.enemies[j].homeZ);
+        if (d < 10) bad('brute homes bunched ' + d.toFixed(1));
+      }
     for (const h of CV.healthPickups) {
       if (CV.heightAt(h.x, h.z) <= 1.15) bad('health in lava');
       if (Math.hypot(h.x - CV.spawn.x, h.z - CV.spawn.z) < 25)
@@ -943,16 +952,19 @@ function bootFresh(storageData, glMode, search) {
   CV.update(1 / 60);
   ok(CV.G.health === 62 && CV.healthDrops.length === 0,
      'orb pickup heals +12');
-  // cap at 100, full health leaves orb
+  // overheal: pickup at 100 collects into overheal, cap 200
   CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
     y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
   CV.G.health = 100;
   CV.update(1 / 60);
-  ok(CV.healthDrops.length === 1, 'full health leaves orb in place');
-  CV.G.health = 95;
+  ok(CV.G.health === 112 && CV.healthDrops.length === 0,
+     'orb at 100 overheals to 112');
+  CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+  CV.G.health = 195;
   CV.update(1 / 60);
-  ok(CV.G.health === 100 && CV.healthDrops.length === 0,
-     'orb heal caps at 100');
+  ok(CV.G.health === 200 && CV.healthDrops.length === 0,
+     'orb heal caps at 200');
   // despawn after 20s
   CV.healthDrops.push({ x: CV.player.x + 30, z: CV.player.z,
     y: 3, t: 19.9, amount: 12 });
@@ -1072,13 +1084,13 @@ function bootFresh(storageData, glMode, search) {
   // shard escalation: shard n spawns n+1 brutes
   CV.newValley(1337);
   CV.start();
-  ok(CV.enemies.length === 8, 'run starts with 8 brutes');
+  ok(CV.enemies.length === 10, 'run starts with 10 home brutes');
   CV.G.health = 100;
   CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
   CV.update(1 / 60);
-  ok(CV.G.got === 1 && CV.enemies.length === 10,
+  ok(CV.G.got === 1 && CV.enemies.length === 12,
      'shard 1 spawns exactly 2 brutes');
-  const spawned = CV.enemies.slice(8);
+  const spawned = CV.enemies.slice(10);
   ok(spawned.every(e => e.state === 'materialise'),
      'spawned brutes materialise first');
   ok(spawned.every(e => {
@@ -1104,23 +1116,23 @@ function bootFresh(storageData, glMode, search) {
     if (n === 6) ok(CV.enemies.length - before === 7,
       'shard 6 spawns exactly 7 brutes');
   }
-  ok(CV.G.got === 6 && CV.enemies.length === 35,
-     'cumulative brutes after shard 6 = 35 (' + CV.enemies.length + ')');
+  ok(CV.G.got === 6 && CV.enemies.length === 37,
+     'cumulative brutes after shard 6 = 37 (' + CV.enemies.length + ')');
   // 7th shard spawns 8, then win
   CV.G.health = 100; CV.G.invulnT = 2;
   const last = CV.crystals.find(c2 => !c2.taken);
   CV.teleport(last.x, last.z);
   CV.update(1 / 60);
-  ok(CV.enemies.length === 43 && CV.state().mode === 'won',
-     'shard 7 spawns 8 brutes then win screen (43 total)');
+  ok(CV.enemies.length === 45 && CV.state().mode === 'won',
+     'shard 7 spawns 8 brutes then win screen (45 total)');
   // reset clears spawned brutes
   CV.start();
-  ok(CV.enemies.length === 8 && CV.G.got === 0,
+  ok(CV.enemies.length === 10 && CV.G.got === 0,
      'restart clears spawned brutes');
   // spawned brute can damage the player
   CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
   CV.update(1 / 60);
-  const sb = CV.enemies[8];
+  const sb = CV.enemies[10];
   CV.enemies.forEach(e => { if (e !== sb) e.alive = false; });
   sb.state = 'chase'; sb.stateT = 0;
   sb.x = CV.player.x; sb.z = CV.player.z - 13;
@@ -1131,10 +1143,10 @@ function bootFresh(storageData, glMode, search) {
   CV.G.health = 100; CV.G.invulnT = 0;
   for (let i = 0; i < 210 && CV.G.health === 100; i++) CV.update(1 / 60);
   ok(CV.G.health < 100, 'spawned brute fireball damages player');
-  // frame time at max horde, 43 brutes
+  // frame time at max horde, 45 brutes
   CV.start();
   for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
-  ok(CV.enemies.length === 43, 'max horde staged at 43 brutes');
+  ok(CV.enemies.length === 45, 'max horde staged at 45 brutes');
   for (let i = 0; i < 60; i++) { CV.G.invulnT = 9; CV.update(1 / 60); }
   const t0 = Date.now();
   for (let i = 0; i < 60; i++) {
@@ -1142,10 +1154,236 @@ function bootFresh(storageData, glMode, search) {
     CV.update(1 / 60); CV.render();
   }
   const ms = (Date.now() - t0) / 60;
-  console.log('info - update+render at 43 brutes ' + ms.toFixed(2) +
+  console.log('info - update+render at 45 brutes ' + ms.toFixed(2) +
     ' ms/frame in node (VM CPU throttled; iPhone unverified)');
   ok(ms < 400, 'max horde frame loop completes in node');
   ok(CV.attackTokenCount() <= 4, 'attack tokens still cap at 4');
+}
+
+// 2f. double jump + overheal decay
+{
+  CV.newValley(1337);
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  const sx = CV.player.x, sz = CV.player.z;
+  const fx = Math.sin(CV.player.yaw), fz = -Math.cos(CV.player.yaw);
+  // double jump: press, release, press again near apex
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  let peak = 0;
+  for (let i = 0; i < 20; i++) { CV.update(1 / 60);
+    peak = Math.max(peak, CV.player.yOff); }
+  const partsBefore = CV.particles.length;
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  ok(CV.player.airJumps === 1 && CV.player.vy > 7,
+     'double jump fires once midair (vy ' + CV.player.vy.toFixed(1) + ')');
+  ok(CV.particles.length > partsBefore, 'double jump particle burst');
+  // no triple jump
+  for (let i = 0; i < 30; i++) { CV.update(1 / 60);
+    peak = Math.max(peak, CV.player.yOff); }
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  ok(CV.player.airJumps === 1 && CV.player.vy < 7,
+     'no triple jump (vy ' + CV.player.vy.toFixed(1) + ')');
+  for (let i = 0; i < 120 && !CV.player.grounded; i++) {
+    CV.update(1 / 60); peak = Math.max(peak, CV.player.yOff); }
+  const dblDisp = (CV.player.x - sx) * fx + (CV.player.z - sz) * fz;
+  ok(peak > 2.6, 'double jump peak beats single 1.82 (peak ' +
+     peak.toFixed(2) + ')');
+  ok(dblDisp > 2.4, 'double jump travels further than single 1.85 (' +
+     dblDisp.toFixed(2) + 'u)');
+  ok(CV.player.grounded && CV.player.airJumps === 0,
+     'landing resets double jump');
+  // holding jump must not auto-fire the double
+  CV.teleport(sx, sz);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  CV.keys[' '] = true;
+  peak = 0;
+  for (let i = 0; i < 90; i++) { CV.update(1 / 60);
+    peak = Math.max(peak, CV.player.yOff); }
+  CV.keys[' '] = false;
+  ok(peak < 2.1 && CV.player.airJumps === 0,
+     'holding jump does not double (peak ' + peak.toFixed(2) + ')');
+  // leaving ground without jumping keeps the double available
+  CV.update(1 / 60); /* settle jumpWas edge */
+  CV.player.grounded = false; CV.player.yOff = 1; CV.player.vy = 0;
+  CV.player.airJumps = 0;
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  ok(CV.player.airJumps === 1 && CV.player.vy > 7,
+     'ledge walk-off keeps double jump');
+  for (let i = 0; i < 120 && !CV.player.grounded; i++) CV.update(1 / 60);
+
+  // overheal decay: 137 to 134 in 1s, no hurt flash, stops at 100
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.G.health = 137; CV.G.hurt = 0; CV.G.overAcc = 0;
+  CV.update(1);
+  ok(CV.G.health === 134, 'overheal decays 3 HP in 1s (health ' +
+     CV.G.health + ')');
+  ok(CV.G.hurt === 0, 'overheal decay is not hurting, no flash');
+  CV.G.health = 102;
+  CV.update(2);
+  ok(CV.G.health === 100 && CV.G.overAcc === 0,
+     'overheal decay stops at 100');
+  // damage works from overhealed value
+  CV.G.health = 150;
+  CV.damagePlayer(9);
+  ok(CV.G.health === 141 && CV.G.hurt > 0,
+     'damage from overheal (health ' + CV.G.health + ')');
+  CV.G.hurt = 0;
+  // pickup left in place only at full 200
+  CV.healthDrops.length = 0;
+  CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+  CV.G.health = 200;
+  CV.update(1 / 60);
+  ok(CV.healthDrops.length === 1 && CV.G.health === 200,
+     'pickup left in place at 200');
+  CV.healthDrops.length = 0;
+  // vial at 100 overheals +25
+  const vial = CV.healthPickups[0];
+  vial.active = true;
+  CV.teleport(vial.x, vial.z);
+  CV.G.health = 100;
+  CV.update(1 / 60);
+  ok(CV.G.health === 125, 'vial at 100 overheals to 125');
+  // shard at 100 overheals +20
+  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  CV.G.health = 100;
+  CV.update(1 / 60);
+  ok(CV.G.health === 120, 'shard at 100 overheals to 120');
+  // restart resets health and decay accumulator
+  CV.G.overAcc = 0.7;
+  CV.start();
+  ok(CV.G.health === 100 && CV.G.overAcc === 0,
+     'restart resets health 100, decay cleared');
+
+  // dash: facing burst from standstill, cooldown, refresh
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  const dsx = CV.player.x, dsz = CV.player.z;
+  const dfx = Math.sin(CV.player.yaw), dfz = -Math.cos(CV.player.yaw);
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashT > 0 && CV.player.dashCool > 2.4,
+     'dash fires, refresh timer starts (' +
+     CV.player.dashCool.toFixed(2) + 's)');
+  for (let i = 0; i < 14; i++) CV.update(1 / 60);
+  const dashDisp = (CV.player.x - dsx) * dfx + (CV.player.z - dsz) * dfz;
+  ok(dashDisp > 4.5, 'dash burst covers ground fast (' +
+     dashDisp.toFixed(2) + 'u in 0.25s)');
+  // cooldown blocks re-dash
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashT <= 0, 'cooldown blocks re-dash');
+  // i-frames during dash, lava still burns
+  CV.player.dashT = 0.2; CV.G.health = 100; CV.G.hurt = 0;
+  CV.damagePlayer(9);
+  ok(CV.G.health === 100, 'dash i-frames block melee/fireball damage');
+  CV.damagePlayer(1, true);
+  ok(CV.G.health === 99, 'lava tick still burns during dash');
+  CV.player.dashT = 0;
+  // refresh after 2.5s allows dash again, direction from move input
+  for (let i = 0; i < 160; i++) CV.update(1 / 60);
+  ok(CV.player.dashCool === 0, 'dash refreshed after cooldown');
+  const bx = CV.player.x, bz = CV.player.z;
+  CV.keys['s'] = true; CV.keys['shift'] = true;
+  CV.update(1 / 60);
+  CV.keys['shift'] = false;
+  for (let i = 0; i < 14; i++) CV.update(1 / 60);
+  CV.keys['s'] = false;
+  const backDisp = (CV.player.x - bx) * dfx + (CV.player.z - bz) * dfz;
+  ok(backDisp < -3, 'dash follows move input, backwards (' +
+     backDisp.toFixed(2) + 'u)');
+  // air dash carries horizontally
+  for (let i = 0; i < 160; i++) CV.update(1 / 60);
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  for (let i = 0; i < 10; i++) CV.update(1 / 60);
+  const ax = CV.player.x, az = CV.player.z, ay = CV.player.yOff;
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  for (let i = 0; i < 13; i++) CV.update(1 / 60);
+  const airDisp = Math.hypot(CV.player.x - ax, CV.player.z - az);
+  ok(airDisp > 4 && CV.player.yOff > ay - 0.6,
+     'air dash carries (' + airDisp.toFixed(2) + 'u, yOff ' +
+     CV.player.yOff.toFixed(2) + ')');
+  for (let i = 0; i < 120 && !CV.player.grounded; i++) CV.update(1 / 60);
+  // dash into a trunk: collision still applies, no tunnelling
+  let dtree = null;
+  for (const t of CV.trees) {
+    if (CV.heightAt(t.x, t.z + 8) > 1.6 &&
+        Math.abs(CV.heightAt(t.x, t.z + 8) - t.y) < 1.2) { dtree = t; break; }
+  }
+  CV.player.dashCool = 0;
+  CV.teleport(dtree.x, dtree.z + 8);
+  CV.setYaw(0);
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  let dMin = 1e9;
+  for (let i = 0; i < 30; i++) { CV.update(1 / 60);
+    dMin = Math.min(dMin,
+      Math.hypot(CV.player.x - dtree.x, CV.player.z - dtree.z)); }
+  ok(dMin >= CV.treeRadius(dtree) - 0.01 && CV.player.z > dtree.z,
+     'dash cannot tunnel trunk (min dist ' + dMin.toFixed(2) + ')');
+
+  // shard brute respawn: forced success, delay, ring position
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.spawnShardBrutes(0);
+  const sb2 = CV.enemies[CV.enemies.length - 1];
+  ok(sb2.shard === true, 'shard brute flagged shard');
+  CV.setRespawnRoll(() => true);
+  sb2.state = 'chase'; sb2.hp = 1;
+  sb2.x = CV.player.x; sb2.z = CV.player.z - 8;
+  sb2.homeX = sb2.x; sb2.homeZ = sb2.z;
+  CV.setYaw(0);
+  CV.update(0.2);
+  CV.fire();
+  ok(!sb2.alive && CV.pendingRespawns.length === 1,
+     'forced 25% success queues respawn');
+  const countBefore = CV.enemies.length;
+  for (let i = 0; i < 60 * 19; i++) CV.update(1 / 60);
+  ok(CV.enemies.length === countBefore, 'respawn waits about 20s');
+  for (let i = 0; i < 90 && CV.enemies.length === countBefore; i++)
+    CV.update(1 / 60);
+  const returned = CV.enemies[CV.enemies.length - 1];
+  const rd = Math.hypot(returned.x - CV.player.x,
+    returned.z - CV.player.z);
+  ok(CV.enemies.length === countBefore + 1 && returned.shard &&
+     returned.state === 'materialise' && rd >= 11 && rd <= 29 &&
+     CV.heightAt(returned.x, returned.z) > 1.15,
+     'respawned brute materialises in ring (' + rd.toFixed(1) + 'u)');
+  // forced failure: no respawn
+  CV.setRespawnRoll(() => false);
+  returned.state = 'chase'; returned.hp = 1;
+  returned.x = CV.player.x; returned.z = CV.player.z - 8;
+  CV.setYaw(0);
+  CV.update(0.2);
+  CV.fire();
+  ok(!returned.alive && CV.pendingRespawns.length === 0,
+     'forced 25% failure does not respawn');
+  // home brute never respawns, even on forced success
+  CV.setRespawnRoll(() => true);
+  const home = CV.enemies[0];
+  home.alive = true; home.hp = 1; home.state = 'chase';
+  home.x = CV.player.x; home.z = CV.player.z - 8;
+  CV.update(0.2);
+  CV.fire();
+  ok(!home.alive && CV.pendingRespawns.length === 0,
+     'home brute death never respawns');
+  // cap 45 alive: respawn delays instead of spawning over cap
+  CV.start();
+  for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
+  CV.pendingRespawns.push({ t: 0.01 });
+  const capCount = CV.enemies.length;
+  CV.update(0.1);
+  ok(CV.enemies.length === capCount && CV.pendingRespawns.length === 1 &&
+     CV.pendingRespawns[0].t > 1,
+     'cap 45 delays respawn, no spawn over cap');
+  // reset clears pending respawns
+  CV.start();
+  ok(CV.pendingRespawns.length === 0 && CV.enemies.length === 10,
+     'restart clears pending respawns, back to 10 home');
+  CV.setRespawnRoll(null);
+  // statistical sanity: 1000 rolls near 25%
+  let hits = 0;
+  for (let i = 0; i < 1000; i++) if (CV.rollRespawn()) hits++;
+  ok(hits > 180 && hits < 320,
+     'respawn roll near 25% (' + hits + '/1000)');
 }
 
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
@@ -1259,6 +1497,13 @@ writePng('frame-arrow.png');
   CV.render();
 }
 writePng('frame-health.png');
+
+// overheal shot: HUD number and overflow strip over 100
+CV.G.health = 137;
+CV.G.toastT = 0;
+CV.render();
+writePng('frame-overheal.png');
+CV.G.health = 100;
 
 // spawn shot: shard 6 collect, ring of 7 materialising brutes + toast
 CV.setViewport(1280, 720);

@@ -394,13 +394,21 @@ function initialSeed(){
   return 1000+Math.floor(Math.random()*899000);
 }
 function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
-  flash:0,cool:0,phase:rng()*6.28,id:0,shard:false};}
+  flash:0,cool:0,phase:rng()*6.28,id:0,shard:false,speedMul:1,
+  stockSpeed:0,trailT:0};}
 /* shard brutes: 25% chance to return once, 20s later, chain rolls
    again on the next death. Home brutes never respawn. */
 var pendingRespawns=[];
 var respawnRollFn=null; /* harness hook to force the roll */
 function rollRespawn(){
   return respawnRollFn?respawnRollFn():rng()<0.25;
+}
+/* respawned brutes mutate speed, fresh roll every respawn, always
+   from stock: 50% x0.75 slower, 10% x1.5 faster, 40% stock. */
+var speedRollFn=null; /* harness hook: returns 0..1 */
+function rollSpeedMul(){
+  var r=speedRollFn?speedRollFn():rng();
+  return r<0.5?0.75:(r<0.6?1.5:1);
 }
 function aliveBrutes(){
   var n=0;
@@ -413,14 +421,15 @@ function updateRespawns(dt){
     if(pendingRespawns[i].t>0)continue;
     if(aliveBrutes()>=45){pendingRespawns[i].t=2;continue;} /* cap: retry */
     pendingRespawns.splice(i,1);
-    spawnShardBrutes(0); /* one brute, ring + materialise + portal sound */
+    spawnShardBrutes(0,rollSpeedMul()); /* ring + materialise + speed roll */
   }
 }
 function initEnemy(e){
   e.x=e.homeX;e.z=e.homeZ;e.hp=3;e.alive=true;e.flash=0;e.cool=0;
   e.state='idle';e.stateT=0;e.vx=0;e.vz=0;
   e.yaw=Math.atan2(SPAWN.x-e.x,-(SPAWN.z-e.z));
-  e.speed=3.5+((e.id*37)%10)*0.07;
+  e.stockSpeed=3.5+((e.id*37)%10)*0.07;
+  e.speed=e.stockSpeed*(e.speedMul||1);e.trailT=0;
   e.throwBase=1.2+((e.id*53)%7)*0.1;
   e.throwCool=0.4+e.id*0.23;e.throwCount=0;
   e.windupKind='';e.lungeHit=false;
@@ -852,7 +861,7 @@ function collideTreesPlayer(){
 }
 /* shard escalation: collecting shard n spawns n+1 brutes in a ring
    around the player, materialising briefly, then hunting. */
-function spawnShardBrutes(n){
+function spawnShardBrutes(n,speedMul){
   var count=n+1,spawned=[];
   var baseAng=rng()*6.283;
   for(var i=0;i<count;i++){
@@ -908,6 +917,7 @@ function spawnShardBrutes(n){
     }
     var e=makeEnemy(best.x,best.z);
     e.shard=true;
+    e.speedMul=speedMul||1; /* first spawns stock, respawns mutated */
     e.id=nextEnemyId++;
     initEnemy(e);
     e.state='materialise';e.stateT=0.5;
@@ -1166,7 +1176,12 @@ function enemyMove(e,dt){
     }
   }
   var sp=Math.sqrt(e.vx*e.vx+e.vz*e.vz);
-  if(sp>0.4)e.phase+=dt*sp*2.1;
+  if(sp>0.4)e.phase+=dt*sp*2.1; /* stride rate follows actual speed */
+  if(e.speedMul>1.4&&sp>1){ /* fast mutant ember trail */
+    e.trailT-=dt;
+    if(e.trailT<=0){e.trailT=0.07;
+      spawnParticles(e.x,heightAt(e.x,e.z)+0.7,e.z,13,1,0.6);}
+  }
 }
 function steerTo(e,tx,tz,speed,dt,usePath){
   var dx=tx-e.x,dz=tz-e.z;
@@ -1238,7 +1253,7 @@ function updateEnemies(dt,eyeY){
           e.state='recover';e.stateT=0.32;
         }else{
           var ld=Math.max(0.001,dist);
-          e.vx=dx/ld*13;e.vz=dz/ld*13;
+          e.vx=dx/ld*13*e.speedMul;e.vz=dz/ld*13*e.speedMul;
           e.state='lunge';e.stateT=0.3;e.lungeHit=false;
           e.cool=1.15;sfx('lunge');
         }
@@ -1273,7 +1288,7 @@ function updateEnemies(dt,eyeY){
         }
       }
       if(Math.hypot(e.patrolX-e.x,e.patrolZ-e.z)>1.2)
-        steerTo(e,e.patrolX,e.patrolZ,1.25,dt,false);
+        steerTo(e,e.patrolX,e.patrolZ,1.25*e.speedMul,dt,false);
       else{e.vx*=Math.max(0,1-dt*4);e.vz*=Math.max(0,1-dt*4);}
       if(see)alertEnemy(e,player.x,player.z);
     }else if(e.state==='alert'){
@@ -1604,6 +1619,8 @@ function drawSprite(spr,sx,syTop,dw,dh,dist,flashCol,fadeStart){
       var idx=base+px;
       if(dist>=depthBuf[idx])continue;
       if(flashCol>=0)col=flashCol;
+      else if(flashCol===-2)col=DARK[col]; /* slow mutant: darker */
+      else if(flashCol===-3&&col===8)col=14; /* fast mutant: hot eyes */
       else if(fogAmt&&BAYER[bRow+(px&3)]<fogAmt)col=13;
       else if(darkAmt&&BAYER[bRow+(px&3)]<darkAmt)col=DARK[col];
       buf32[idx]=PAL32[col];
@@ -1750,8 +1767,12 @@ function render(){
     var e=enemies[i];
     if(!e.alive)continue;
     var eFlash=e.flash>0?1:
-      ((e.state==='windup'||e.state==='materialise')?2:0);
-    pushBB(e.x,e.z,heightAt(e.x,e.z),1.9,2.7,2,eFlash,i,e.phase);
+      ((e.state==='windup'||e.state==='materialise')?2:
+      (e.speedMul<0.9?3:(e.speedMul>1.4?4:0)));
+    /* slow mutant bulkier, fast mutant leaner */
+    var eW=e.speedMul<0.9?2.15:(e.speedMul>1.4?1.65:1.9);
+    var eH=e.speedMul<0.9?2.85:2.7;
+    pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,2,eFlash,i,e.phase);
     if(e.state==='windup'&&e.windupKind==='fire'){
       /* raised claw glow, grows through the windup */
       var grx=Math.cos(e.yaw),grz=Math.sin(e.yaw);
@@ -1800,7 +1821,8 @@ function render(){
       (bbType[j]===5?ORB_SPR:(bbType[j]===6?HEALTH_SPR:
       ((G.time*6+bbPhase[j])%2<1?SENT_A:SENT_B))))));
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
-      bbFlash[j]===2?14:(bbFlash[j]?15:-1),
+      bbFlash[j]===2?14:(bbFlash[j]===1?15:
+      (bbFlash[j]===3?-2:(bbFlash[j]===4?-3:-1))),
       (bbType[j]===1||bbType[j]>=5)?115:100);
     if(bbType[j]===1&&fwd<70){
       /* blood shard glow sparkle */
@@ -2651,6 +2673,8 @@ window.CrystalVale={
   damagePlayer:damagePlayer,particles:particles,
   pendingRespawns:pendingRespawns,rollRespawn:rollRespawn,
   setRespawnRoll:function(fn){respawnRollFn=fn;},
+  rollSpeedMul:rollSpeedMul,
+  setSpeedRoll:function(fn){speedRollFn=fn;},
   keys:keys,heightAt:heightAt,
   get W(){return W;},get H(){return H;},get buf32(){return buf32;},
   get depthBuf(){return depthBuf;},

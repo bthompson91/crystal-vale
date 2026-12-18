@@ -1384,6 +1384,54 @@ function bootFresh(storageData, glMode, search) {
   for (let i = 0; i < 1000; i++) if (CV.rollRespawn()) hits++;
   ok(hits > 180 && hits < 320,
      'respawn roll near 25% (' + hits + '/1000)');
+
+  // respawn speed mutation: 50% x0.75, 10% x1.5, 40% stock,
+  // fresh roll every respawn, always from stock speed
+  CV.start();
+  ok(CV.enemies.every(e => e.speedMul === 1 &&
+     Math.abs(e.speed - e.stockSpeed) < 1e-9),
+     'home brutes always stock speed');
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.spawnShardBrutes(0);
+  let mut = CV.enemies[CV.enemies.length - 1];
+  ok(mut.speedMul === 1, 'first shard spawn stock speed');
+  const killAndRespawn = (e, rollVal) => {
+    CV.setRespawnRoll(() => true);
+    CV.setSpeedRoll(() => rollVal);
+    e.state = 'chase'; e.hp = 1; e.alive = true;
+    e.x = CV.player.x; e.z = CV.player.z - 8;
+    CV.setYaw(0);
+    CV.update(0.2);
+    CV.fire();
+    if (CV.pendingRespawns.length !== 1) return null;
+    CV.pendingRespawns[0].t = 0.01;
+    CV.update(0.1);
+    return CV.enemies[CV.enemies.length - 1];
+  };
+  mut = killAndRespawn(mut, 0.25); // slow roll
+  ok(mut && mut.speedMul === 0.75 &&
+     Math.abs(mut.speed - mut.stockSpeed * 0.75) < 1e-9,
+     'forced slow respawn x0.75 (' + (mut && mut.speed.toFixed(2)) + ')');
+  mut = killAndRespawn(mut, 0.55); // fast roll after slow: no compounding
+  ok(mut && mut.speedMul === 1.5 &&
+     Math.abs(mut.speed - mut.stockSpeed * 1.5) < 1e-9,
+     'slow then fast rerolls from stock x1.5, not x1.125');
+  ok(mut.speed < 11,
+     'fastest chase ' + mut.speed.toFixed(2) + ' under player run 11');
+  mut = killAndRespawn(mut, 0.9); // normal roll
+  ok(mut && mut.speedMul === 1 &&
+     Math.abs(mut.speed - mut.stockSpeed) < 1e-9,
+     'forced normal respawn stock x1.0');
+  CV.setRespawnRoll(null);
+  CV.setSpeedRoll(null);
+  let slow = 0, fast = 0, norm = 0;
+  for (let i = 0; i < 1000; i++) {
+    const m = CV.rollSpeedMul();
+    if (m === 0.75) slow++; else if (m === 1.5) fast++; else norm++;
+  }
+  ok(slow > 420 && slow < 580 && fast > 55 && fast < 155 &&
+     norm > 320 && norm < 480,
+     'speed roll near 50/10/40 (' + slow + '/' + fast + '/' + norm + ')');
 }
 
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)

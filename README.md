@@ -38,6 +38,9 @@ Open `index.html`, or play the GitHub Pages build.
   the 7th spawns 8. They materialise glowing for half a second,
   then hunt you. Shard brutes have a 25% chance of respawning about
   20 seconds after you kill them, and the roll repeats each death.
+  A respawned brute rolls speed fresh from stock: 50% chance 25%
+  slower (bulkier, darker), 10% chance 50% faster (leaner, ember
+  trail), otherwise stock.
   The 10 home brutes stay dead. The arrow at the
   top of the HUD points toward the nearest remaining shard, with its
   distance in metres. Up is ahead, down is behind you.

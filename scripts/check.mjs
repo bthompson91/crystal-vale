@@ -362,6 +362,279 @@ ok(maxDepth <= 135.5, 'terrain depth is perpendicular, max ' + maxDepth.toFixed(
 ok(html.includes('depthBuf[idx]=perp'), 'terrain depth write uses perp distance');
 CV.setViewport(1280, 720);
 
+// 2d. brute AI: imp fireballs, states, pathfinding, bullet-hell caps
+let arenaSpot = null;
+for (let z = 40; z < 216 && !arenaSpot; z += 4) {
+  for (let x = 40; x < 216; x += 4) {
+    const h = CV.heightAt(x, z);
+    if (h > 2.4 && h < 5 &&
+        Math.abs(CV.heightAt(x + 14, z) - h) < 1.6 &&
+        Math.abs(CV.heightAt(x, z - 14) - h) < 1.6 &&
+        Math.abs(CV.heightAt(x - 14, z) - h) < 1.6) {
+      arenaSpot = { x, z };
+      break;
+    }
+  }
+}
+ok(!!arenaSpot, 'AI arena spot found');
+function aiReset() {
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.fireballs.length = 0;
+  CV.G.health = 100; CV.G.invulnT = 0; CV.G.stillT = 0;
+  CV.teleport(arenaSpot.x, arenaSpot.z);
+  CV.player.yOff = 0; CV.player.vy = 0; CV.player.grounded = true;
+}
+function placeBrute(e, x, z, state) {
+  e.alive = true; e.hp = 3; e.x = x; e.z = z;
+  e.homeX = x; e.homeZ = z;
+  e.state = state || 'chase'; e.stateT = 0;
+  e.vx = 0; e.vz = 0; e.flash = 0;
+  e.cool = 999; e.throwCool = 0; e.throwCount = 0;
+  e.windupKind = ''; e.loseT = 0;
+  e.lastX = CV.player.x; e.lastZ = CV.player.z;
+  e.path = null; e.repathT = 0;
+  e.yaw = Math.atan2(CV.player.x - x, -(CV.player.z - z));
+  return e;
+}
+function simAI(seconds, dt, fn) {
+  dt = dt || 1 / 30;
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    CV.update(dt);
+    if (fn) fn(i * dt);
+  }
+}
+// windup precedes fireball, stationary player hit for 6
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+  let sawWindup = false, sawBall = false;
+  simAI(2.2, 1 / 30, () => {
+    if (e.state === 'windup' && e.windupKind === 'fire') sawWindup = true;
+    if (CV.fireballs.length) sawBall = true;
+  });
+  ok(sawWindup && sawBall, 'fireball windup precedes spawn');
+  ok(CV.state().health === 94,
+     'stationary player hit by fireball for 6 (health ' + CV.state().health + ')');
+}
+// strafing player dodges a single throw
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+  let thrown = false;
+  simAI(2.4, 1 / 30, () => {
+    if (CV.fireballs.length) thrown = true;
+    if (thrown) CV.teleport(CV.player.x + 11 / 30, CV.player.z);
+  });
+  ok(thrown && CV.state().health === 100,
+     'strafing player dodges fireball (health ' + CV.state().health + ')');
+}
+// fan spread at longer range: 3 projectiles with gaps
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 18);
+  CV.G.stillT = 2;
+  let maxBalls = 0, angles = [];
+  simAI(0.8, 1 / 30, () => {
+    if (CV.fireballs.length > maxBalls) {
+      maxBalls = CV.fireballs.length;
+      angles = CV.fireballs.map(f => Math.atan2(f.vx, -f.vz));
+      const mid = angles[1];
+      angles = angles.map(a => Math.atan2(Math.sin(a - mid), Math.cos(a - mid)));
+    }
+  });
+  const spread = angles.length === 3 ?
+    Math.max(...angles) - Math.min(...angles) : 0;
+  ok(maxBalls === 3 && spread > 0.2,
+     'fan spread throws 3 fireballs with gaps (spread ' + spread.toFixed(2) + ')');
+}
+// attack tokens cap simultaneous throwers at 4
+aiReset();
+{
+  CV.enemies.forEach((e, i) => {
+    const ang = i / 8 * Math.PI * 2;
+    placeBrute(e, arenaSpot.x + Math.sin(ang) * 14,
+      arenaSpot.z - Math.cos(ang) * 14);
+  });
+  let maxWindup = 0;
+  simAI(0.5, 1 / 30, () => {
+    maxWindup = Math.max(maxWindup, CV.attackTokenCount());
+  });
+  ok(maxWindup >= 3 && maxWindup <= 4,
+     'attack tokens cap simultaneous attackers (' + maxWindup + ')');
+}
+// point blank: lunge windup, no fireballs, damage after windup
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 4);
+  e.cool = 0; e.throwCool = 0;
+  let sawLungeWindup = false, hurtAt = -1;
+  simAI(1.6, 1 / 30, (t) => {
+    if (e.state === 'windup' && e.windupKind === 'lunge') sawLungeWindup = true;
+    if (hurtAt < 0 && CV.state().health < 100) hurtAt = t;
+  });
+  ok(sawLungeWindup && hurtAt > 0.3 && CV.fireballs.length === 0,
+     'lunge windup precedes melee, no point-blank fireballs');
+}
+// cover: hill blocks LOS throws and fireball flight
+{
+  let hillPair = null;
+  for (let z = 30; z < 210 && !hillPair; z += 2) {
+    for (let x = 30; x < 226; x += 2) {
+      const h1 = CV.heightAt(x, z), h2 = CV.heightAt(x, z + 16);
+      const hm = CV.heightAt(x, z + 8);
+      if (hm > Math.max(h1, h2) + 3.2 && h1 > 1.15 && h2 > 1.15) {
+        hillPair = { x, z };
+        break;
+      }
+    }
+  }
+  ok(!!hillPair, 'hill cover spot found');
+  if (hillPair) {
+    aiReset();
+    CV.teleport(hillPair.x, hillPair.z + 16);
+    const e = placeBrute(CV.enemies[0], hillPair.x, hillPair.z);
+    simAI(1.5);
+    ok(CV.fireballs.length === 0, 'no throws without line of sight');
+    const sy = CV.heightAt(hillPair.x, hillPair.z) + 1.55;
+    CV.spawnFireball(hillPair.x, sy, hillPair.z, 0, 0, 20, false);
+    simAI(1.2);
+    ok(CV.fireballs.length === 0 && CV.state().health === 100,
+       'terrain blocks fireball, cover works');
+  }
+}
+// gunfire alerts a brute facing away, no LOS needed
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 25, 'idle');
+  e.yaw = Math.PI; /* facing away from player */
+  CV.setYaw(2.8); /* shoot away from the brute */
+  CV.update(0.2);
+  CV.fire();
+  ok(e.state === 'alert' || e.state === 'chase',
+     'gunfire alerts brute without sight (' + e.state + ')');
+}
+// stagger interrupts windup
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+  e.state = 'windup'; e.windupKind = 'fire'; e.stateT = 0.4;
+  e.throwCool = 5;
+  CV.setYaw(Math.atan2(e.x - CV.player.x, -(e.z - CV.player.z)));
+  CV.update(0.2);
+  CV.fire();
+  ok(e.state === 'stagger' && e.windupKind === '',
+     'hit staggers brute out of windup');
+  simAI(0.8);
+  ok(CV.fireballs.length === 0, 'staggered windup throws nothing');
+}
+// separation: two brutes do not stack
+aiReset();
+{
+  const a = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 16);
+  const b = placeBrute(CV.enemies[1], arenaSpot.x, arenaSpot.z - 16);
+  a.throwCool = 999; b.throwCool = 999;
+  simAI(3);
+  const sep = Math.hypot(a.x - b.x, a.z - b.z);
+  ok(sep > 1.2, 'brutes separate instead of stacking (' + sep.toFixed(1) + ')');
+}
+// pathfinding around a tree wall with a gap
+aiReset();
+{
+  const wallTrees = CV.trees.slice(0, 14);
+  const savedTrees = wallTrees.map(t => ({ x: t.x, z: t.z, y: t.y }));
+  wallTrees.forEach((t, i) => {
+    t.x = arenaSpot.x;
+    t.z = arenaSpot.z - 14 + i * 2;
+    t.y = CV.heightAt(t.x, t.z);
+  });
+  CV.teleport(arenaSpot.x + 13, arenaSpot.z);
+  const e = placeBrute(CV.enemies[0], arenaSpot.x - 13, arenaSpot.z);
+  e.throwCool = 999; e.cool = 999;
+  let reached = false;
+  simAI(25, 1 / 30, () => {
+    /* crossed the wall line and closed to throw range (imps strafe
+       there instead of walking into melee) */
+    if (e.x > arenaSpot.x + 2 &&
+        Math.hypot(e.x - CV.player.x, e.z - CV.player.z) < 14) reached = true;
+  });
+  wallTrees.forEach((t, i) => { t.x = savedTrees[i].x; t.z = savedTrees[i].z; t.y = savedTrees[i].y; });
+  ok(reached, 'brute paths around tree wall to player');
+  const path = CV.findPath(arenaSpot.x - 20, arenaSpot.z,
+    arenaSpot.x + 20, arenaSpot.z);
+  ok(!!path && path.length > 2, 'A* path exists across valley');
+}
+// lose LOS: search last known, then return home
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 12);
+  e.throwCool = 999; e.cool = 999;
+  simAI(0.5);
+  CV.teleport(arenaSpot.x + 70, arenaSpot.z + 70);
+  const seenStates = new Set();
+  simAI(45, 1 / 20, () => seenStates.add(e.state));
+  const homeDist = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
+  ok(seenStates.has('search') || seenStates.has('return'),
+     'losing player leads to search/return (' + [...seenStates].join(',') + ')');
+  ok(e.state === 'idle' || e.state === 'return' || homeDist < 8,
+     'brute heads home after losing player (state ' + e.state + ')');
+}
+// invuln window: fan cannot insta-melt
+aiReset();
+{
+  const py = CV.heightAt(CV.player.x, CV.player.z) + 1.15;
+  for (let i = 0; i < 3; i++)
+    CV.spawnFireball(CV.player.x, py, CV.player.z - 2, 0, 0, 20, false);
+  simAI(0.6);
+  ok(CV.state().health === 94,
+     'invuln window caps fan hit at 6 (health ' + CV.state().health + ')');
+}
+
+// lightning ambience: timer bounds, flash lift, thunder, darker ambient
+aiReset();
+{
+  CV.G.flash = 0; CV.G.flashT = 9; CV.G.lightningT = 999;
+  CV.render();
+  const meanLum = () => {
+    let s = 0;
+    for (let i = 0; i < CV.buf32.length; i++) {
+      const c = CV.buf32[i];
+      s += (c & 255) * 0.35 + ((c >> 8) & 255) * 0.5 + ((c >> 16) & 255) * 0.15;
+    }
+    return s / CV.buf32.length;
+  };
+  const base = meanLum();
+  CV.G.flash = 0.9;
+  CV.render();
+  const lit = meanLum();
+  CV.G.flash = 0;
+  CV.render();
+  const back = meanLum();
+  console.log('  ambient mean lum base ' + base.toFixed(1) +
+    ' flash ' + lit.toFixed(1));
+  ok(lit > base + 8, 'lightning flash lifts frame brightness');
+  ok(Math.abs(back - base) < 1, 'brightness returns to baseline after flash');
+  ok(base < 95, 'ambient is darker than pre-lightning threshold');
+  const strikes0 = CV.G.strikes, thunders0 = CV.G.thunders;
+  CV.G.muted = true;
+  CV.G.lightningT = 0.01; CV.G.flashT = 9; CV.G.thunderT = -1;
+  let maxFlash = 0;
+  for (let i = 0; i < 90; i++) {
+    CV.update(1 / 60);
+    if (CV.G.flash > maxFlash) maxFlash = CV.G.flash;
+  }
+  ok(CV.G.strikes === strikes0 + 1, 'lightning timer fires a strike');
+  ok(CV.G.lightningT >= 3.5 && CV.G.lightningT <= 12,
+     'next strike scheduled 5-12s out (' + CV.G.lightningT.toFixed(1) + ')');
+  ok(maxFlash > 0.5 && maxFlash <= 0.9,
+     'flash flickers up but capped below white (' + maxFlash.toFixed(2) + ')');
+  ok(CV.G.thunders === thunders0 + 1, 'thunder follows the flash');
+  ok(html.includes("name==='thunder'") && /function beep[\s\S]{0,200}muted/.test(html),
+     'thunder goes through muted-aware beep');
+  CV.G.muted = false; CV.G.flash = 0; CV.G.flashT = 9;
+}
+
 // 2c. shader settings: defaults off, persistence, fallback, source sanity
 ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setLiving"') &&
@@ -606,6 +879,27 @@ CV.setYaw(Math.atan2(eb.x - CV.player.x, -(eb.z - CV.player.z)));
 CV.update(1 / 60);
 CV.render();
 writePng('frame-hell-brute.png');
+
+
+// AI shot: brute windup glow + fireball in flight
+CV.setViewport(1280, 720);
+aiReset();
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 13);
+  e.state = 'windup'; e.windupKind = 'fire'; e.stateT = 0.18;
+  const fy = CV.heightAt(arenaSpot.x, arenaSpot.z) + 1.6;
+  CV.spawnFireball(arenaSpot.x + 1.6, fy, arenaSpot.z - 7, 0, 0, 20, false);
+  CV.spawnFireball(arenaSpot.x - 2.4, fy + 0.4, arenaSpot.z - 9, 3, 0, 19, false);
+  CV.setYaw(Math.atan2(e.x - CV.player.x, -(e.z - CV.player.z)));
+  CV.render();
+}
+writePng('frame-ai.png');
+
+// lightning shot: same arena, mid-flash
+CV.G.flash = 0.9; CV.G.flashT = 0;
+CV.render();
+writePng('frame-lightning.png');
+CV.G.flash = 0; CV.G.flashT = 9;
 
 // shader previews (software approximation, node has no GLSL):
 // portal menu + settings panel, tall aspect

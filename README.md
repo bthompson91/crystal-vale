@@ -20,7 +20,19 @@ Open `index.html`, or play the GitHub Pages build.
   Space to jump, R to reload, M to mute.
 - Touch: left stick to move, drag right side to look, FIRE and JUMP buttons.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
-- Collect all 7 blood shards. Brutes take 3 hits and hit back up close.
+- Collect all 7 blood shards. Brutes take 3 hits.
+- Brutes patrol near their shard, chase on sight or gunfire, and throw
+  imp-style fireballs at mid range: claw glow windup, then a glowing
+  orb aimed at where you stand, so keep strafing. Fans of three and
+  faster sniper shots mix in, up to four throwers at once, but every
+  throw is telegraphed, nothing homes, and terrain blocks fireballs,
+  so cover works. Up close they lunge instead. Lose them and they
+  search your last known spot, then head home. They path around
+  slopes, trees and lava instead of getting stuck.
+- The sky is a clear blood-orange gradient with light smoke. The
+  valley sits dark, and periodic lightning flickers and lifts
+  everything for a moment, thunder rumbling after. Always on, not a
+  shader setting.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
 - Settings (FX button, Esc, or P) has three shader checkboxes, all
   off by default, choices remembered on the device:

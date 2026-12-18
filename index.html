@@ -13,6 +13,36 @@
     touch-action:none;overscroll-behavior:none}
   canvas{width:100vw;height:100vh;width:100dvw;height:100dvh;display:block;
     image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;background:#341818}
+  #game,#gl,#hud{position:fixed;inset:0}
+  #game{z-index:1}
+  #gl{z-index:2;display:none;pointer-events:none;background:transparent}
+  #hud{z-index:3;display:none;pointer-events:none;background:transparent}
+  #gearBtn{position:fixed;z-index:10;right:calc(12px + env(safe-area-inset-right));
+    top:calc(64px + env(safe-area-inset-top));width:48px;height:48px;border-radius:50%;
+    border:2px solid rgba(255,120,40,.75);background:rgba(10,6,8,.55);color:#ffb060;
+    font:700 13px ui-monospace,Menlo,monospace;touch-action:none;
+    -webkit-tap-highlight-color:transparent;cursor:pointer}
+  #settingsPanel{position:fixed;z-index:20;left:50%;top:50%;
+    transform:translate(-50%,-50%);width:min(92vw,360px);
+    max-height:calc(100dvh - 24px);overflow:hidden;box-sizing:border-box;
+    background:rgba(10,6,8,.96);border:2px solid #c6181c;color:#e8d6b2;
+    padding:18px 18px 14px;display:none;touch-action:none;
+    box-shadow:0 0 0 4px rgba(0,0,0,.45)}
+  #settingsPanel.open{display:block}
+  #settingsPanel h2{margin:0 0 4px;font-size:20px;letter-spacing:2px;color:#ffb060}
+  #settingsPanel p{margin:0 0 10px;font-size:13px;line-height:1.45;color:#c9a87c}
+  .setRow{display:flex;align-items:center;gap:14px;min-height:56px;
+    border-top:1px solid rgba(198,24,28,.55);cursor:pointer;
+    -webkit-tap-highlight-color:transparent}
+  .setRow input{width:30px;height:30px;flex:0 0 30px;accent-color:#e8540c;
+    touch-action:none;cursor:pointer}
+  .setRow span{font-size:17px;line-height:1.25}
+  .setRow small{display:block;font-size:12px;color:#c9a87c;margin-top:2px}
+  .setRow input:disabled{opacity:.35}
+  #shaderNote{display:none;margin:10px 0 0;font-size:13px;color:#ff8060;line-height:1.45}
+  #settingsClose{margin-top:14px;width:100%;min-height:52px;border:2px solid #e8540c;
+    background:#341818;color:#ffb060;font:700 16px ui-monospace,Menlo,monospace;
+    touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
   .tbtn{position:fixed;z-index:5;display:none;align-items:center;justify-content:center;
     width:clamp(64px,17vmin,80px);height:clamp(64px,17vmin,80px);border-radius:50%;
     border:3px solid rgba(255,120,40,.8);
@@ -33,7 +63,22 @@
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="game" width="320" height="180"></canvas></div>
+<div id="wrap"><canvas id="game" width="320" height="180"></canvas>
+<canvas id="gl" width="320" height="180"></canvas>
+<canvas id="hud" width="320" height="180"></canvas></div>
+<button id="gearBtn" type="button" aria-label="Settings">FX</button>
+<div id="settingsPanel" role="dialog" aria-label="Shader settings">
+  <h2>SETTINGS</h2>
+  <p>Shader effects are optional. All off is the plain game.</p>
+  <label class="setRow"><input type="checkbox" id="setPost">
+    <span>Hell post FX<small>Heat haze, glow, damage fringe</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setLiving">
+    <span>Living sky and lava<small>Smoke sky, flowing lava</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setPortal">
+    <span>Portal menu and win<small>Portal backdrop, shard shockwave</small></span></label>
+  <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
+  <button id="settingsClose" type="button">CLOSE</button>
+</div>
 <div id="stick"><div id="nub"></div></div>
 <div class="tbtn" id="btnFire">FIRE</div>
 <div class="tbtn" id="btnJump">JUMP</div>
@@ -42,7 +87,8 @@
 /* Crystal Vale - voxel-space FPS prototype.
    Principles borrowed from retro-3d-ridge: baked heightfield world,
    finite (128) camera angles, locked 16-colour palette, depth-buffer
-   occlusion for billboards. No WebGL, no assets, hand-coded sprites.
+   occlusion for billboards. No assets, hand-coded sprites. Optional
+   shader packs (settings, default off) post-process the frame only.
    Internal resolution adapts to the window aspect at a fixed pixel
    budget, so tall phones and ultrawide monitors fill the screen. */
 var W=320,H=180,FOCAL=210,HORIZON=83,HFOV=75,ASPECT=16/9,TANHALF=0.76;
@@ -55,6 +101,10 @@ var PAL=[[10,6,8],[198,24,28],[232,84,12],[232,214,178],[150,108,72],
 var DARK=[0,9,13,4,9,0,5,6,9,0,9,0,11,12,13,14];
 var canvas=document.getElementById('game');
 var ctx=canvas.getContext('2d');
+var glCanvas=document.getElementById('gl');
+var hudCanvas=document.getElementById('hud');
+var hudCtx=hudCanvas.getContext('2d');
+var drawBuf=null,hudImg=null,hudBuf32=null;
 var PAL32=PAL.map(function(c){return (255<<24)|(c[2]<<16)|(c[1]<<8)|c[0];});
 var img=null,buf32=null,depthBuf=null,yBuf=null,COL_OFF=null,COL_COS=null,SKYCOL=null;
 var PAL_LUM=PAL.map(function(c){return c[0]*3+c[1]*5+c[2]*2;});
@@ -84,8 +134,12 @@ function computeView(vw,vh){
 }
 function allocBuffers(){
   canvas.width=W;canvas.height=H;
+  hudCanvas.width=W;hudCanvas.height=H;
   img=ctx.createImageData(W,H);
   buf32=new Uint32Array(img.data.buffer);
+  drawBuf=buf32;
+  hudImg=hudCtx.createImageData(W,H);
+  hudBuf32=new Uint32Array(hudImg.data.buffer);
   depthBuf=new Float32Array(W*H);
   yBuf=new Int16Array(W);
   COL_OFF=new Float32Array(W);COL_COS=new Float32Array(W);
@@ -354,7 +408,7 @@ function drawText(x,y,s,sc,col,align){
       if(g[r*3+cc]!=='1')continue;
       for(var dy=0;dy<sc;dy++)for(var dx=0;dx<sc;dx++){
         var px=x+i*4*sc+cc*sc+dx,py=y+r*sc+dy;
-        if(px>=0&&px<W&&py>=0&&py<H)buf32[py*W+px]=c32;
+        if(px>=0&&px<W&&py>=0&&py<H)drawBuf[py*W+px]=c32;
       }
     }
   }
@@ -363,20 +417,20 @@ function rect(x,y,w,h,col){
   x=Math.round(x);y=Math.round(y);w=Math.round(w);h=Math.round(h);
   var c32=PAL32[col];
   var x0=Math.max(0,x),y0=Math.max(0,y),x1=Math.min(W,x+w),y1=Math.min(H,y+h);
-  for(var py=y0;py<y1;py++){var row=py*W;for(var px=x0;px<x1;px++)buf32[row+px]=c32;}
+  for(var py=y0;py<y1;py++){var row=py*W;for(var px=x0;px<x1;px++)drawBuf[row+px]=c32;}
 }
 function rectDither(x,y,w,h,col,amt){
   x=Math.round(x);y=Math.round(y);w=Math.round(w);h=Math.round(h);
   var c32=PAL32[col];
   var x0=Math.max(0,x),y0=Math.max(0,y),x1=Math.min(W,x+w),y1=Math.min(H,y+h);
   for(var py=y0;py<y1;py++)for(var px=x0;px<x1;px++)
-    if(BAYER[(py&3)*4+(px&3)]<amt)buf32[py*W+px]=c32;
+    if(BAYER[(py&3)*4+(px&3)]<amt)drawBuf[py*W+px]=c32;
 }
 
 /* ---------- game state ---------- */
 var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:12,mag:12,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,toast:'',toastT:0,
-  muted:false,menuYaw:0,bob:0};
+  muted:false,menuYaw:0,bob:0,paused:false,shock:9};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0};
 var particles=[];
 var keys={};
@@ -393,6 +447,7 @@ function resetRun(){
   particles.length=0;
 }
 function startGame(){
+  if(typeof settingsOpen!=='undefined'&&settingsOpen)return;
   resetRun();G.mode='playing';initAudio();
   showToast('FIND 7 BLOOD SHARDS');
 }
@@ -516,6 +571,7 @@ function tryMove(nx,nz){
 }
 function update(dt){
   G.time+=dt;
+  if(G.shock<2)G.shock+=dt;
   if(G.mode==='menu'){G.menuYaw+=dt*0.14;updateParticles(dt);return;}
   if(G.mode!=='playing'){updateParticles(dt);return;}
   G.timer+=dt;
@@ -584,7 +640,7 @@ function update(dt){
     if(c.taken)return;
     var dx=c.x-player.x,dz=c.z-player.z;
     if(dx*dx+dz*dz<2.9){
-      c.taken=true;G.got++;sfx('pickup');
+      c.taken=true;G.got++;G.shock=0;sfx('pickup');
       G.health=Math.min(100,G.health+15);
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
       spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
@@ -710,6 +766,7 @@ var EMBER_X=new Float32Array(44),EMBER_Y=new Float32Array(44),EMBER_V=new Float3
 for(var ei=0;ei<44;ei++){EMBER_X[ei]=hash2(ei,7);EMBER_Y[ei]=hash2(ei,13);
   EMBER_V[ei]=2+hash2(ei,29)*5;}
 function render(){
+  drawBuf=buf32;
   var camX,camZ,camY,yaw;
   if(G.mode==='menu'){
     camX=SPAWN.x;camZ=SPAWN.z;
@@ -895,8 +952,10 @@ function render(){
     if(depthBuf[eidx]>6)buf32[eidx]=PAL32[(i&3)===0?15:14];
   }
   if(G.mode!=='menu')drawViewmodelAndHud();
-  else drawMenu();
-  ctx.putImageData(img,0,0);
+  else if(shadersActive()){
+    hudBuf32.fill(0);drawBuf=hudBuf32;drawMenu();drawBuf=buf32;
+  }else drawMenu();
+  presentFrame();
 }
 function fmtTime(s){
   var m=(s/60)|0,ss=(s%60)|0;
@@ -914,7 +973,7 @@ function drawSpriteFlat(spr,x,y,scale){
       if(px<0||px>=W)continue;
       var ch=spr[r][c];
       if(ch==='.'||CHARCOL[ch]===undefined)continue;
-      buf32[py*W+px]=PAL32[CHARCOL[ch]];
+      drawBuf[py*W+px]=PAL32[CHARCOL[ch]];
     }
   }
 }
@@ -1059,6 +1118,8 @@ function drawViewmodelAndHud(){
   if(G.reloadT>0)gy+=Math.round(Math.sin((0.9-G.reloadT)/0.9*Math.PI)*12*gs/3);
   if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+gw/2-13*gs/2,gy-8*gs,gs);
   drawSpriteFlat(GUN_SPR,gx,gy,gs);
+  /* HUD goes to the crisp overlay when shaders are on */
+  if(shadersActive()){hudBuf32.fill(0);drawBuf=hudBuf32;}
   /* crosshair at screen centre + hitmarker */
   var cx=Math.round(W/2),cy=Math.round(H/2);
   var arm=Math.round(clamp(Math.min(W,H)*0.035,4,8));
@@ -1150,11 +1211,306 @@ function drawMenu(){
     drawText(W/2,M.controlYs[i],M.controls[i],1,3,'c');
 }
 
+/* ---------- optional shader packs (settings, default off) ----------
+   Original compact GLSL written for this game, in the spirit of
+   gokayfem/glsl-studies (MIT). Shaders are a post layer over the
+   voxel frame, never the renderer. All off = plain 2D canvas, no
+   WebGL context created. Any GL failure falls back to plain canvas. */
+var SET={post:false,living:false,portal:false};
+var SETTINGS_KEY='crystalValeShaders';
+var settingsOpen=false,shaderClock=0;
+var gl=null,glProg=null,glTex=null,glUni={},glState='off',glShown=false;
+var setEls={post:document.getElementById('setPost'),
+  living:document.getElementById('setLiving'),
+  portal:document.getElementById('setPortal')};
+var gearEl=document.getElementById('gearBtn');
+var panelEl=document.getElementById('settingsPanel');
+var noteEl=document.getElementById('shaderNote');
+var closeEl=document.getElementById('settingsClose');
+function anyShaderOn(){return SET.post||SET.living||SET.portal;}
+function shadersActive(){return anyShaderOn()&&glState==='ready';}
+function loadSettings(){
+  try{
+    var raw=window.localStorage&&window.localStorage.getItem(SETTINGS_KEY);
+    if(raw){
+      var parsed=JSON.parse(raw);
+      SET.post=parsed.post===true;
+      SET.living=parsed.living===true;
+      SET.portal=parsed.portal===true;
+    }
+  }catch(e){}
+}
+function saveSettings(){
+  try{
+    if(window.localStorage)
+      window.localStorage.setItem(SETTINGS_KEY,JSON.stringify(SET));
+  }catch(e){}
+}
+function syncSettingsUI(){
+  var unavailable=glState==='unavailable';
+  ['post','living','portal'].forEach(function(k){
+    if(setEls[k]){setEls[k].checked=SET[k];setEls[k].disabled=unavailable;}
+  });
+  if(noteEl)noteEl.style.display=unavailable?'block':'none';
+  if(panelEl&&panelEl.classList){
+    if(settingsOpen)panelEl.classList.add('open');
+    else panelEl.classList.remove('open');
+  }
+}
+function setSetting(key,val){
+  if(!(key in SET))return false;
+  SET[key]=!!val;
+  saveSettings();
+  if(anyShaderOn())initGL();
+  syncSettingsUI();
+  return true;
+}
+function openSettings(){
+  settingsOpen=true;G.paused=true;firing=false;keys={};
+  if(document.exitPointerLock)document.exitPointerLock();
+  syncSettingsUI();
+}
+function closeSettings(){
+  settingsOpen=false;G.paused=false;
+  syncSettingsUI();
+}
+var VERT_SRC=[
+'#version 300 es',
+'layout(location=0) in vec2 aPos;',
+'out vec2 vUv;',
+'void main(){vUv=aPos*0.5+0.5;gl_Position=vec4(aPos,0.0,1.0);}'
+].join('\n');
+var FRAG_SRC=[
+'#version 300 es',
+'precision highp float;',
+'in vec2 vUv;',
+'out vec4 outColor;',
+'uniform sampler2D uTex;',
+'uniform vec2 uRes;',
+'uniform float uTime,uPost,uLiving,uPortal,uHurt,uHealth,uMuzzle,uShock,uYaw,uHorizon,uMode;',
+'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
+'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);',
+' return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),',
+' mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y);}',
+'float fbm(vec2 p){float v=0.0,a=0.5;',
+' for(int i=0;i<3;i++){v+=a*noise(p);p=p*2.03+vec2(7.3,3.1);a*=0.5;}return v;}',
+'float lavaMask(vec3 c){',
+' return smoothstep(0.35,0.75,c.r-c.b)*smoothstep(0.05,0.35,c.r-c.g);}',
+'void main(){',
+' vec2 uv=vUv;',
+' vec2 centred=uv-vec2(0.5,0.52);',
+' float aspect=uRes.x/max(uRes.y,1.0);',
+' /* shard shockwave ring (portal pack) */',
+' float shockGlow=0.0;',
+' if(uPortal>0.5&&uShock<1.2){',
+'   float rr=length(centred*vec2(aspect,1.0));',
+'   float band=exp(-abs(rr-uShock*0.85)*14.0)*(1.0-uShock/1.2);',
+'   uv+=normalize(centred+vec2(0.0001))*band*0.012;',
+'   shockGlow=band;',
+' }',
+' /* heat haze, stronger low in frame where lava sits (post pack) */',
+' if(uPost>0.5){',
+'   float haze=smoothstep(0.62,0.05,uv.y);',
+'   uv.x+=sin(uv.y*90.0-uTime*7.0+sin(uv.x*14.0)*1.5)*0.0018*haze;',
+' }',
+' float fringe=0.0;',
+' if(uPost>0.5){',
+'   float lowHp=smoothstep(0.35,0.0,uHealth)*(0.5+0.5*sin(uTime*6.0));',
+'   fringe=(uHurt*0.007+lowHp*0.0025);',
+' }',
+' vec2 dir=normalize(centred+vec2(0.0001));',
+' vec3 col;',
+' col.r=texture(uTex,uv+dir*fringe).r;',
+' col.g=texture(uTex,uv).g;',
+' col.b=texture(uTex,uv-dir*fringe).b;',
+' float lum=dot(col,vec3(0.35,0.5,0.15));',
+' float sky=smoothstep(uHorizon-0.02,uHorizon+0.05,uv.y)*step(0.035,lum);',
+' /* living sky: drifting smoke over the spires */',
+' if(uLiving>0.5&&sky>0.0){',
+'   vec2 sp=vec2(uv.x*3.0+uYaw*0.8+uTime*0.02,uv.y*2.2-uTime*0.012);',
+'   float smoke=fbm(sp);',
+'   vec3 skyCol=mix(vec3(0.10,0.04,0.06),vec3(0.72,0.22,0.05),',
+'     smoothstep(0.25,0.85,smoke));',
+'   skyCol+=vec3(0.55,0.18,0.02)*pow(max(0.0,1.0-abs(uv.y-uHorizon)*3.0),2.0);',
+'   col=mix(col,skyCol,sky*0.82);',
+' }',
+' /* portal backdrop for menu, win and death */',
+' if(uPortal>0.5&&uMode!=1.0){',
+'   vec2 pc=centred*vec2(aspect,1.0);',
+'   float rad=length(pc);',
+'   float ang=atan(pc.y,pc.x)+rad*5.0-uTime*0.55;',
+'   float rings=0.5+0.5*sin(ang*3.0+rad*22.0-uTime*2.2);',
+'   float swirl=fbm(vec2(ang*1.4,rad*4.0-uTime*0.35));',
+'   vec3 portalCol=mix(vec3(0.16,0.02,0.03),vec3(0.95,0.30,0.04),',
+'     rings*0.45+swirl*0.55);',
+'   portalCol+=vec3(1.0,0.55,0.12)*pow(max(0.0,1.0-rad*1.6),3.0);',
+'   if(uMode>2.5)portalCol*=0.45;',
+'   float dark=smoothstep(0.42,0.08,lum);',
+'   col=mix(col,portalCol,max(dark*0.9,sky*0.75));',
+' }',
+' /* living lava: flow and pulse, lava pixels only */',
+' float lava=lavaMask(col);',
+' if(uLiving>0.5&&lava>0.0){',
+'   float flow=fbm(vec2(uv.x*16.0,uv.y*26.0+uTime*0.65));',
+'   vec3 hot=mix(vec3(0.85,0.24,0.02),vec3(1.0,0.72,0.16),',
+'     smoothstep(0.3,0.85,flow));',
+'   col=mix(col,hot,lava*(0.35+0.45*flow));',
+'   col+=vec3(0.35,0.10,0.0)*lava*(0.5+0.5*sin(uTime*3.0+uv.x*20.0));',
+' }',
+' /* bloom-ish glow from bright red/orange (post pack) */',
+' if(uPost>0.5){',
+'   vec2 px=1.6/uRes;',
+'   vec3 glow=vec3(0.0);',
+'   glow+=texture(uTex,uv+vec2(px.x,0.0)).rgb;',
+'   glow+=texture(uTex,uv-vec2(px.x,0.0)).rgb;',
+'   glow+=texture(uTex,uv+vec2(0.0,px.y)).rgb;',
+'   glow+=texture(uTex,uv-vec2(0.0,px.y)).rgb;',
+'   glow*=0.25;',
+'   float g=smoothstep(0.45,0.95,glow.r)*(0.35+uMuzzle*0.5);',
+'   col+=vec3(1.0,0.42,0.08)*g*0.55;',
+'   float lowHp=smoothstep(0.35,0.0,uHealth);',
+'   float vig=smoothstep(0.45,1.05,length(centred*vec2(aspect,1.0)));',
+'   col*=1.0-vig*(0.28+lowHp*0.38);',
+'   col=mix(col,col*vec3(1.12,0.82,0.82),uHurt*0.55);',
+' }',
+' col+=vec3(1.0,0.45,0.10)*shockGlow*0.7;',
+' outColor=vec4(col,1.0);',
+'}'
+].join('\n');
+function compileShader(type,src){
+  var sh=gl.createShader(type);
+  gl.shaderSource(sh,src);
+  gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)){
+    gl.deleteShader(sh);
+    return null;
+  }
+  return sh;
+}
+function initGL(){
+  if(glState==='ready')return true;
+  if(glState==='unavailable')return false;
+  try{
+    gl=glCanvas.getContext('webgl2',
+      {antialias:false,depth:false,stencil:false,alpha:false});
+    if(!gl)throw new Error('no webgl2');
+    var vs=compileShader(gl.VERTEX_SHADER,VERT_SRC);
+    var fs=compileShader(gl.FRAGMENT_SHADER,FRAG_SRC);
+    if(!vs||!fs)throw new Error('shader compile failed');
+    glProg=gl.createProgram();
+    gl.attachShader(glProg,vs);
+    gl.attachShader(glProg,fs);
+    gl.linkProgram(glProg);
+    if(!gl.getProgramParameter(glProg,gl.LINK_STATUS))
+      throw new Error('shader link failed');
+    gl.useProgram(glProg);
+    var buf=gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+    gl.bufferData(gl.ARRAY_BUFFER,
+      new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    glTex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,glTex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+    ['uTex','uRes','uTime','uPost','uLiving','uPortal','uHurt','uHealth',
+     'uMuzzle','uShock','uYaw','uHorizon','uMode'].forEach(function(name){
+      glUni[name]=gl.getUniformLocation(glProg,name);
+    });
+    glState='ready';
+  }catch(e){
+    gl=null;glProg=null;glTex=null;glState='unavailable';
+  }
+  syncSettingsUI();
+  return glState==='ready';
+}
+function drawGL(){
+  if(glCanvas.width!==W)glCanvas.width=W;
+  if(glCanvas.height!==H)glCanvas.height=H;
+  gl.viewport(0,0,W,H);
+  gl.useProgram(glProg);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D,glTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+  gl.uniform1i(glUni.uTex,0);
+  gl.uniform2f(glUni.uRes,W,H);
+  gl.uniform1f(glUni.uTime,shaderClock);
+  gl.uniform1f(glUni.uPost,SET.post?1:0);
+  gl.uniform1f(glUni.uLiving,SET.living?1:0);
+  gl.uniform1f(glUni.uPortal,SET.portal?1:0);
+  gl.uniform1f(glUni.uHurt,clamp(G.hurt/0.45,0,1));
+  gl.uniform1f(glUni.uHealth,clamp(G.health/100,0,1));
+  gl.uniform1f(glUni.uMuzzle,G.muzzle>0?1:0);
+  gl.uniform1f(glUni.uShock,G.shock);
+  gl.uniform1f(glUni.uYaw,G.mode==='menu'?G.menuYaw:player.yaw);
+  gl.uniform1f(glUni.uHorizon,1-HORIZON/H);
+  gl.uniform1f(glUni.uMode,G.mode==='menu'?0:
+    (G.mode==='playing'?1:(G.mode==='won'?2:3)));
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+function presentFrame(){
+  ctx.putImageData(img,0,0);
+  var active=shadersActive();
+  if(active!==glShown){
+    glShown=active;
+    glCanvas.style.display=active?'block':'none';
+    hudCanvas.style.display=active?'block':'none';
+  }
+  if(active){
+    drawGL();
+    hudCtx.putImageData(hudImg,0,0);
+  }
+}
+['post','living','portal'].forEach(function(key){
+  if(setEls[key])setEls[key].addEventListener('change',function(){
+    setSetting(key,!!setEls[key].checked);
+  });
+});
+if(gearEl){
+  gearEl.addEventListener('click',function(ev){
+    ev.preventDefault();ev.stopPropagation();
+    if(settingsOpen)closeSettings();else openSettings();
+  });
+  gearEl.addEventListener('touchstart',function(ev){
+    ev.preventDefault();ev.stopPropagation();
+  },{passive:false});
+  gearEl.addEventListener('touchend',function(ev){
+    ev.preventDefault();ev.stopPropagation();
+    if(settingsOpen)closeSettings();else openSettings();
+  },{passive:false});
+}
+if(closeEl){
+  closeEl.addEventListener('click',function(ev){
+    ev.preventDefault();ev.stopPropagation();closeSettings();
+  });
+  closeEl.addEventListener('touchend',function(ev){
+    ev.preventDefault();ev.stopPropagation();closeSettings();
+  },{passive:false});
+}
+if(panelEl){
+  panelEl.addEventListener('touchmove',function(ev){
+    ev.preventDefault();ev.stopPropagation();
+  },{passive:false});
+  panelEl.addEventListener('mousedown',function(ev){ev.stopPropagation();});
+}
+loadSettings();
+syncSettingsUI();
+if(anyShaderOn())initGL();
+
 /* ---------- input ---------- */
 function isTouchUI(){document.body.classList.add('touch');}
 if('ontouchstart'in window)isTouchUI();
 window.addEventListener('keydown',function(ev){
   var k=ev.key.toLowerCase();
+  if(k==='escape'||k==='p'){
+    if(settingsOpen)closeSettings();else openSettings();
+    return;
+  }
+  if(settingsOpen)return;
   keys[k]=true;
   if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0)ev.preventDefault();
   if(k==='r')startReload();
@@ -1264,7 +1620,9 @@ document.addEventListener('dblclick',function(ev){ev.preventDefault();},{passive
 var lastTouchEnd=0;
 document.addEventListener('touchend',function(ev){
   var now=Date.now();
-  if(now-lastTouchEnd<350)ev.preventDefault();
+  var inSettings=ev.target&&ev.target.closest&&
+    ev.target.closest('#settingsPanel,#gearBtn');
+  if(!inSettings&&now-lastTouchEnd<350)ev.preventDefault();
   lastTouchEnd=now;
 },{passive:false});
 document.addEventListener('touchmove',function(ev){
@@ -1291,7 +1649,8 @@ var lastT=0;
 function frame(ts){
   var dt=lastT?Math.min(0.05,(ts-lastT)/1000):0.016;
   lastT=ts;
-  update(dt);
+  shaderClock+=dt;
+  if(!G.paused)update(dt);
   render();
   requestAnimationFrame(frame);
 }
@@ -1309,6 +1668,12 @@ window.CrystalVale={
   layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
+  settings:function(){return {post:SET.post,living:SET.living,
+    portal:SET.portal,open:settingsOpen,paused:G.paused,
+    glState:glState,active:shadersActive()};},
+  setSetting:setSetting,openSettings:openSettings,
+  closeSettings:closeSettings,
+  shaderSource:function(){return {vertex:VERT_SRC,fragment:FRAG_SRC};},
   state:function(){return {mode:G.mode,health:G.health,ammo:G.ammo,
     got:G.got,kills:G.kills,timer:G.timer,x:player.x,z:player.z,
     yaw:player.yaw,trees:trees.length,enemies:enemies.length};}

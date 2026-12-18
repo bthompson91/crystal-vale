@@ -362,6 +362,167 @@ ok(maxDepth <= 135.5, 'terrain depth is perpendicular, max ' + maxDepth.toFixed(
 ok(html.includes('depthBuf[idx]=perp'), 'terrain depth write uses perp distance');
 CV.setViewport(1280, 720);
 
+// 2c. shader settings: defaults off, persistence, fallback, source sanity
+ok(html.includes('type="checkbox" id="setPost"') &&
+   html.includes('type="checkbox" id="setLiving"') &&
+   html.includes('type="checkbox" id="setPortal"'),
+   'three shader checkboxes present');
+ok(!/type="checkbox"[^>]*checked/.test(html),
+   'shader checkboxes default unchecked in markup');
+ok(html.includes('Hell post FX') && html.includes('Living sky and lava') &&
+   html.includes('Portal menu and win'), 'shader checkbox labels present');
+
+function bootFresh(storageData, glMode) {
+  const els2 = {};
+  const winListeners = {};
+  let glCalls = 0;
+  const fakeGL = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3,
+    LINK_STATUS: 4, ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7,
+    TEXTURE_2D: 8, TEXTURE_MIN_FILTER: 9, TEXTURE_MAG_FILTER: 10,
+    TEXTURE_WRAP_S: 11, TEXTURE_WRAP_T: 12, NEAREST: 13,
+    CLAMP_TO_EDGE: 14, UNPACK_FLIP_Y_WEBGL: 15, TEXTURE0: 16,
+    RGBA: 17, UNSIGNED_BYTE: 18, TRIANGLES: 19,
+    draws: 0, uploads: 0,
+    createShader() { return {}; }, shaderSource() {}, compileShader() {},
+    getShaderParameter() { return true; }, deleteShader() {},
+    createProgram() { return {}; }, attachShader() {}, linkProgram() {},
+    getProgramParameter() { return true; }, useProgram() {},
+    createBuffer() { return {}; }, bindBuffer() {}, bufferData() {},
+    enableVertexAttribArray() {}, vertexAttribPointer() {},
+    createTexture() { return {}; }, bindTexture() {}, texParameteri() {},
+    pixelStorei() {}, getUniformLocation() { return {}; },
+    viewport() {}, activeTexture() {},
+    texImage2D() { this.uploads++; },
+    uniform1i() {}, uniform2f() {}, uniform1f() {},
+    drawArrays() { this.draws++; },
+  };
+  function makeEl2(id) {
+    const el = {
+      id, style: {}, checked: false, disabled: false, textContent: '',
+      listeners: {}, classes: new Set(), width: 0, height: 0,
+      classList: {
+        add(c) { el.classes.add(c); }, remove(c) { el.classes.delete(c); },
+        contains(c) { return el.classes.has(c); },
+      },
+      addEventListener(name, fn) {
+        (el.listeners[name] = el.listeners[name] || []).push(fn);
+      },
+      closest() { return null; },
+      requestPointerLock() {},
+      getContext(type) {
+        if (id === 'gl') { glCalls++; return glMode === 'ok' ? fakeGL : null; }
+        return {
+          createImageData(w, h) {
+            return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+          },
+          putImageData() { el.puts = (el.puts || 0) + 1; },
+        };
+      },
+    };
+    return el;
+  }
+  const sb = {
+    console, Math, JSON, setTimeout, clearTimeout,
+    requestAnimationFrame() {},
+    innerWidth: 800, innerHeight: 450,
+    localStorage: {
+      getItem(k) { return k in storageData ? storageData[k] : null; },
+      setItem(k, v) { storageData[k] = String(v); },
+    },
+    addEventListener(name, fn) {
+      (winListeners[name] = winListeners[name] || []).push(fn);
+    },
+  };
+  sb.window = sb;
+  sb.document = {
+    getElementById(id) { return els2[id] || (els2[id] = makeEl2(id)); },
+    body: makeEl2('body'), addEventListener() {}, exitPointerLock() {},
+    pointerLockElement: null,
+  };
+  vm.createContext(sb);
+  vm.runInContext(src, sb, { filename: 'index.html<script>' });
+  return { CV: sb.CrystalVale, els: els2, fakeGL, winListeners,
+           glCalls: () => glCalls };
+}
+
+{
+  const storage = {};
+  const b = bootFresh(storage, 'ok');
+  const s0 = b.CV.settings();
+  ok(!s0.post && !s0.living && !s0.portal && !s0.active,
+     'shader settings default all off');
+  ok(b.glCalls() === 0 && s0.glState === 'off',
+     'no WebGL context created while shaders off');
+  // toggle post via the real checkbox change listener
+  b.els.setPost.checked = true;
+  b.els.setPost.listeners.change.forEach(fn => fn());
+  ok(b.CV.settings().post && b.CV.settings().active &&
+     b.CV.settings().glState === 'ready',
+     'checkbox enables post FX and lazy GL init');
+  ok(JSON.parse(storage.crystalValeShaders).post === true,
+     'shader choice persisted to localStorage');
+  b.CV.start(); b.CV.render();
+  ok(b.fakeGL.draws > 0 && b.fakeGL.uploads > 0,
+     'GL post pass draws and uploads frame');
+  ok((b.els.hud.puts || 0) > 0, 'HUD overlay drawn separately');
+  b.CV.setSetting('living', true);
+  b.CV.setSetting('portal', true);
+  const sAll = b.CV.settings();
+  ok(sAll.post && sAll.living && sAll.portal, 'all three packs on together');
+  b.CV.setSetting('post', false);
+  b.CV.setSetting('living', false);
+  ok(b.CV.settings().portal && b.CV.settings().active,
+     'portal pack works without post FX');
+  // settings pause + P key toggle
+  b.CV.openSettings();
+  ok(b.CV.settings().open && b.CV.settings().paused,
+     'opening settings pauses game');
+  b.winListeners.keydown.forEach(fn => fn({ key: 'p', preventDefault() {} }));
+  ok(!b.CV.settings().open && !b.CV.settings().paused,
+     'P key closes settings and resumes');
+  // reboot with stored choices restores them
+  const b2 = bootFresh(storage, 'ok');
+  const s2 = b2.CV.settings();
+  ok(!s2.post && !s2.living && s2.portal && s2.active,
+     'stored shader choices restored on boot');
+}
+{
+  // WebGL unavailable: plain canvas keeps running, options disabled
+  const b = bootFresh({}, 'none');
+  b.CV.setSetting('post', true);
+  const s = b.CV.settings();
+  ok(s.glState === 'unavailable' && !s.active,
+     'WebGL failure falls back, shaders inactive');
+  ok(b.els.shaderNote.style.display === 'block' &&
+     b.els.setPost.disabled && b.els.setLiving.disabled &&
+     b.els.setPortal.disabled,
+     'unavailable note shown, checkboxes disabled');
+  b.CV.start();
+  for (let i = 0; i < 30; i++) b.CV.update(1 / 60);
+  b.CV.render();
+  const seen = new Set(b.CV.buf32);
+  ok(seen.size >= 10 && b.CV.state().mode === 'playing',
+     'plain canvas game still renders after GL failure');
+}
+{
+  const sh = CV.shaderSource();
+  ok(sh.fragment.includes('#version 300 es') &&
+     sh.vertex.includes('#version 300 es'), 'GLSL ES 3.00 shaders');
+  ok(!/sampler2DArray|texture2DArray/.test(sh.fragment),
+     'no texture arrays in shader');
+  const uniforms = ['uTex', 'uRes', 'uTime', 'uPost', 'uLiving', 'uPortal',
+    'uHurt', 'uHealth', 'uMuzzle', 'uShock', 'uYaw', 'uHorizon', 'uMode'];
+  ok(uniforms.every(u => sh.fragment.includes('uniform') &&
+     sh.fragment.includes(u)), 'shader uniforms present');
+  const bal = (str) => {
+    let d = 0;
+    for (const ch of str) { if (ch === '{') d++; if (ch === '}') d--; }
+    return d === 0;
+  };
+  ok(bal(sh.fragment) && bal(sh.vertex), 'shader braces balanced');
+}
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();
@@ -445,6 +606,85 @@ CV.setYaw(Math.atan2(eb.x - CV.player.x, -(eb.z - CV.player.z)));
 CV.update(1 / 60);
 CV.render();
 writePng('frame-hell-brute.png');
+
+// shader previews (software approximation, node has no GLSL):
+// portal menu + settings panel, tall aspect
+function packRgb(r, g, b) { return (255 << 24) | (b << 16) | (g << 8) | r; }
+CV.setViewport(393, 852);
+CV.G.mode = 'menu';
+for (let i = 0; i < 30; i++) CV.update(1 / 60);
+CV.render();
+{
+  const panel = CV.layout().menu.boxes.find(b => b.label === 'menupanel');
+  for (let y = 0; y < CV.H; y++) for (let x = 0; x < CV.W; x++) {
+    if (panel && x >= panel.x && x < panel.x + panel.w &&
+        y >= panel.y && y < panel.y + panel.h) continue;
+    const i = y * CV.W + x, v = CV.buf32[i];
+    const r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255;
+    const lum = (r * 3 + g * 5 + b * 2) / 10;
+    const cx = (x / CV.W - 0.5) * 0.46, cy = y / CV.H - 0.52;
+    const rad = Math.hypot(cx, cy);
+    const ang = Math.atan2(cy, cx) + rad * 5 - 1.2;
+    const rings = 0.5 + 0.5 * Math.sin(ang * 3 + rad * 22 - 4);
+    const sky = y < CV.H * 0.46;
+    if (lum < 110 || sky) {
+      const t = Math.min(1, rings * 0.7 + Math.max(0, 1 - rad * 1.6) * 0.5);
+      const pr = 40 + 215 * t, pg = 8 + 90 * t, pb = 10 + 20 * t;
+      const mix = sky ? 0.75 : 0.9;
+      CV.buf32[i] = packRgb(
+        Math.round(r + (pr - r) * mix),
+        Math.round(g + (pg - g) * mix),
+        Math.round(b + (pb - b) * mix));
+    }
+  }
+}
+writePng('frame-shaders-menu.png');
+{
+  // settings panel preview drawn over the tall menu frame
+  CV.render();
+  const fontM = html.match(/var FONT=\{([\s\S]*?)\};/);
+  const FONT = fontM ? eval('({' + fontM[1] + '})') : {};
+  function rectPx(x, y, w, h, col) {
+    x = Math.round(x); y = Math.round(y);
+    for (let py = Math.max(0, y); py < Math.min(CV.H, y + h); py++)
+      for (let px = Math.max(0, x); px < Math.min(CV.W, x + w); px++)
+        CV.buf32[py * CV.W + px] = col;
+  }
+  function textPx(x, y, s, sc, col) {
+    for (let i = 0; i < s.length; i++) {
+      const glyph = FONT[s[i]] || FONT[' '];
+      if (!glyph) continue;
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
+        if (glyph[r * 3 + c] !== '1') continue;
+        rectPx(x + i * 4 * sc + c * sc, y + r * sc, sc, sc, col);
+      }
+    }
+  }
+  const ink = packRgb(232, 214, 178), dim = packRgb(201, 168, 124);
+  const orange = packRgb(255, 176, 96), red = packRgb(198, 24, 28);
+  const px = 11, py = 78, pw = CV.W - 22, ph = 196;
+  rectPx(px, py, pw, ph, packRgb(10, 6, 8));
+  rectPx(px, py, pw, 2, red); rectPx(px, py + ph - 2, pw, 2, red);
+  rectPx(px, py, 2, ph, red); rectPx(px + pw - 2, py, 2, ph, red);
+  textPx(px + 12, py + 12, 'SETTINGS', 2, orange);
+  textPx(px + 12, py + 28, 'ALL OFF IS THE', 1, dim);
+  textPx(px + 12, py + 36, 'PLAIN GAME', 1, dim);
+  const rows = [['HELL POST FX', 'HAZE GLOW FRINGE'],
+    ['LIVING SKY', 'AND LAVA FLOW'],
+    ['PORTAL MENU', 'AND WIN']];
+  rows.forEach((row, i) => {
+    const ry = py + 52 + i * 36;
+    rectPx(px + 10, ry - 6, pw - 20, 1, red);
+    rectPx(px + 12, ry, 12, 12, ink);
+    rectPx(px + 14, ry + 2, 8, 8, packRgb(10, 6, 8));
+    textPx(px + 32, ry, row[0], 1, ink);
+    textPx(px + 32, ry + 8, row[1], 1, dim);
+  });
+  rectPx(px + 10, py + ph - 34, pw - 20, 24, packRgb(52, 24, 24));
+  rectPx(px + 10, py + ph - 34, pw - 20, 2, packRgb(232, 84, 12));
+  textPx(px + pw / 2 - 20, py + ph - 24, 'CLOSE', 2, orange);
+}
+writePng('frame-shaders-settings.png');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

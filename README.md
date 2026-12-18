@@ -7,7 +7,8 @@ Built on the principles of
 [monteslu/retro-3d-ridge](https://github.com/monteslu/retro-3d-ridge):
 baked heightfield world, finite camera angles (yaw snapped to 128 steps),
 locked 16-colour palette with ordered dithering, and depth-buffer occlusion
-for billboard sprites. No WebGL, no external assets, no build step.
+for billboard sprites. No external assets, no build step. Optional shader
+packs sit on top as a post layer, off by default (see Settings).
 Sprites are hand-coded pixel maps in the source. The hell look is original
 art, no borrowed game assets.
 
@@ -21,6 +22,18 @@ Open `index.html`, or play the GitHub Pages build.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
 - Collect all 7 blood shards. Brutes take 3 hits and hit back up close.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
+- Settings (FX button, Esc, or P) has three shader checkboxes, all
+  off by default, choices remembered on the device:
+  Hell post FX (heat haze, glow, damage fringe, low-health vignette),
+  Living sky and lava (smoke sky, flowing lava), and
+  Portal menu and win (portal backdrop, shard shockwave).
+  Opening settings pauses the game. With all three off the game is the
+  plain 2D canvas version and no WebGL context is created. If WebGL2
+  is unavailable or a shader fails to compile, the game falls back to
+  plain canvas and the checkboxes disable with a note. HUD and menu
+  text always draw on a crisp overlay above the shader pass.
+  Shaders are original compact GLSL written for this game, in the
+  spirit of gokayfem/glsl-studies (MIT).
 - The view adapts to the screen: tall phone, square, widescreen and
   ultrawide all fill the display with no letterbox bars. Rotating or
   resizing mid-run keeps your health, shards, kills and timer.

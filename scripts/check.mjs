@@ -1432,6 +1432,98 @@ function bootFresh(storageData, glMode, search) {
   ok(slow > 420 && slow < 580 && fast > 55 && fast < 155 &&
      norm > 320 && norm < 480,
      'speed roll near 50/10/40 (' + slow + '/' + fast + '/' + norm + ')');
+  // fire rate + projectile speed scale with mutation
+  CV.enemies.forEach(e => { if (e !== mut) e.alive = false; });
+  mut.alive = true; mut.state = 'chase';
+  const throwAt = (mul) => {
+    mut.speedMul = mul; mut.throwCount = 0;
+    mut.x = CV.player.x; mut.z = CV.player.z - 12;
+    CV.fireballs.length = 0;
+    CV.throwFireballs(mut);
+    const f = CV.fireballs[0];
+    return { cool: mut.throwCool,
+             speed: Math.hypot(f.vx, f.vz), n: CV.fireballs.length };
+  };
+  const tStock = throwAt(1), tFast = throwAt(1.5), tSlow = throwAt(0.75);
+  ok(Math.abs(tFast.cool - tStock.cool / 1.5) < 1e-9 &&
+     Math.abs(tSlow.cool - tStock.cool / 0.75) < 1e-9,
+     'throw cooldown scales: stock ' + tStock.cool.toFixed(2) +
+     's fast ' + tFast.cool.toFixed(2) + 's slow ' +
+     tSlow.cool.toFixed(2) + 's');
+  ok(Math.abs(tStock.speed - 20) < 0.01 &&
+     Math.abs(tFast.speed - 30) < 0.01 &&
+     Math.abs(tSlow.speed - 15) < 0.01,
+     'fireball speed stock 20 fast 30 slow 15 u/s');
+  // fast windup keeps readable floor
+  mut.speedMul = 1.5; mut.state = 'chase'; mut.throwCool = 0;
+  mut.cool = 999; mut.x = CV.player.x; mut.z = CV.player.z - 12;
+  mut.lastX = CV.player.x; mut.lastZ = CV.player.z; mut.loseT = 0;
+  CV.G.health = 100;
+  for (let i = 0; i < 30 && mut.state !== 'windup'; i++) CV.update(1 / 60);
+  ok(mut.state === 'windup' && mut.stateT >= 0.24 && mut.stateT <= 0.31,
+     'fast windup floored near 0.25s (' + mut.stateT.toFixed(2) + ')');
+  // strafing dodges a fast fireball at 14u throw range
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  mut.alive = true; mut.speedMul = 1.5; mut.throwCount = 0;
+  mut.x = CV.player.x; mut.z = CV.player.z - 14;
+  CV.G.health = 100; CV.G.invulnT = 0; CV.fireballs.length = 0;
+  CV.throwFireballs(mut);
+  CV.keys['d'] = true;
+  for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
+  CV.keys['d'] = false;
+  ok(CV.G.health === 100, 'strafe dodges fast fireball at 14u');
+  // token cap holds with fast brutes winding up
+  CV.start();
+  CV.enemies.slice(0, 6).forEach(e => {
+    e.alive = true; e.speedMul = 1.5; e.state = 'windup';
+    e.windupKind = 'fire'; e.stateT = 9;
+  });
+  ok(CV.attackTokenCount() === 6 &&
+     CV.enemies.filter(e => e.state === 'windup').length === 6,
+     'token counting intact with fast brutes (cap logic unchanged)');
+  // mini-brutes: lightning spawn/kill rolls
+  CV.start();
+  CV.setLightningRoll(() => 0.1);
+  CV.lightningRoll();
+  ok(CV.aliveMinis() === 1, 'lightning spawn roll creates one mini');
+  let mini = CV.enemies.find(e => e.mini && e.alive);
+  const miniDist = Math.hypot(mini.x - CV.player.x, mini.z - CV.player.z);
+  ok(mini.hp === 2 && mini.speed === 7.5 && miniDist > 13 && miniDist < 29,
+     'mini stats hp2 speed7.5 ring ' + miniDist.toFixed(1) + 'u');
+  const killsBefore = CV.G.kills, dropsBefore = CV.healthDrops.length;
+  CV.setLightningRoll(() => 0.3);
+  CV.lightningRoll();
+  ok(CV.aliveMinis() === 0 && CV.G.kills === killsBefore &&
+     CV.healthDrops.length === dropsBefore,
+     'lightning kill roll kills one mini, no orb, no kill credit');
+  CV.lightningRoll();
+  ok(CV.aliveMinis() === 0, 'kill roll with no mini is a no-op');
+  CV.setLightningRoll(() => 0.9);
+  CV.lightningRoll();
+  ok(CV.aliveMinis() === 0, 'high roll does nothing');
+  CV.setLightningRoll(null);
+  let spawnedMinis = 0;
+  for (let i = 0; i < 8; i++) if (CV.spawnMiniBrute()) spawnedMinis++;
+  ok(spawnedMinis === 6 && CV.aliveMinis() === 6,
+     'mini cap 6 alive respected');
+  // mini seeks and melees, never throws
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  mini = CV.spawnMiniBrute();
+  mini.state = 'chase'; mini.stateT = 0;
+  mini.x = CV.player.x; mini.z = CV.player.z - 18;
+  CV.G.health = 100; CV.G.invulnT = 0; CV.fireballs.length = 0;
+  let sawFireball = false;
+  for (let i = 0; i < 360 && CV.G.health === 100; i++) {
+    CV.update(1 / 60);
+    if (CV.fireballs.length) sawFireball = true;
+  }
+  ok(CV.G.health === 95 && !sawFireball,
+     'mini seeks player, melee 5 damage, no fireballs');
+  CV.start();
+  ok(CV.aliveMinis() === 0 && CV.enemies.length === 10,
+     'restart clears minis back to 10 home');
 }
 
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
@@ -1578,6 +1670,22 @@ aiReset();
   CV.render();
 }
 writePng('frame-ai.png');
+
+// mini shot: mini-brute beside a normal brute for scale
+{
+  const e = placeBrute(CV.enemies[0], arenaSpot.x + 2.2, arenaSpot.z - 11);
+  e.state = 'chase';
+  const m = CV.spawnMiniBrute();
+  if (m) {
+    m.state = 'chase';
+    m.x = arenaSpot.x - 1.6; m.z = arenaSpot.z - 9;
+    m.homeX = m.x; m.homeZ = m.z;
+  }
+  CV.setYaw(Math.atan2(arenaSpot.x - CV.player.x,
+    -((arenaSpot.z - 10) - CV.player.z)));
+  CV.render();
+}
+writePng('frame-mini.png');
 
 // lightning shot: same arena, mid-flash
 CV.G.flash = 0.9; CV.G.flashT = 0;

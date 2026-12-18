@@ -40,8 +40,12 @@ Open `index.html`, or play the GitHub Pages build.
   20 seconds after you kill them, and the roll repeats each death.
   A respawned brute rolls speed fresh from stock: 50% chance 25%
   slower (bulkier, darker), 10% chance 50% faster (leaner, ember
-  trail), otherwise stock.
-  The 10 home brutes stay dead. The arrow at the
+  trail), otherwise stock. Fire rate, windup and fireball speed
+  scale with the same multiplier, so fast brutes throw faster
+  fireballs more often and slow brutes lob lazy orbs.
+  The 10 home brutes stay dead. Lightning has a 25% chance to
+  spawn a mini-brute (half height, fast, melee only, hunts you)
+  and a 15% chance to kill one instead, up to 6 minis alive. The arrow at the
   top of the HUD points toward the nearest remaining shard, with its
   distance in metres. Up is ahead, down is behind you.
 - Every load is a new random valley: terrain, lava river, trees,

@@ -17,8 +17,8 @@
   #game{z-index:1}
   #gl{z-index:2;display:none;pointer-events:none;background:transparent}
   #hud{z-index:3;display:none;pointer-events:none;background:transparent}
-  #gearBtn{position:fixed;z-index:10;right:calc(12px + env(safe-area-inset-right));
-    top:calc(132px + env(safe-area-inset-top));width:48px;height:48px;border-radius:50%;
+  #gearBtn{position:fixed;z-index:10;right:calc(6px + env(safe-area-inset-right));
+    top:calc(4px + env(safe-area-inset-top));width:44px;height:44px;border-radius:50%;
     border:2px solid rgba(255,120,40,.75);background:rgba(10,6,8,.55);color:#ffb060;
     font:700 13px ui-monospace,Menlo,monospace;touch-action:none;
     -webkit-tap-highlight-color:transparent;cursor:pointer}
@@ -97,6 +97,7 @@
    Internal resolution adapts to the window aspect at a fixed pixel
    budget, so tall phones and ultrawide monitors fill the screen. */
 var W=320,H=180,FOCAL=210,HORIZON=83,HFOV=75,ASPECT=16/9,TANHALF=0.76;
+var VIEW_W=1280,VIEW_H=720; /* CSS viewport, for DOM button layout */
 var MAP=256,WATER=1.15,PIXEL_BUDGET=57600;
 var YAW_STEPS=128,YAW_STEP=Math.PI*2/YAW_STEPS;
 /* hell palette: black, blood, lava, bone, scorched earth, smoke, ember */
@@ -128,6 +129,7 @@ function hfovForAspect(a){
   return FOV_ANCHORS[FOV_ANCHORS.length-1][1];
 }
 function computeView(vw,vh){
+  VIEW_W=vw||320;VIEW_H=vh||180;
   ASPECT=clamp((vw||320)/Math.max(1,vh||180),0.42,3.556);
   W=Math.max(96,Math.round(Math.sqrt(PIXEL_BUDGET*ASPECT)));
   H=Math.max(80,Math.round(W/ASPECT));
@@ -162,7 +164,7 @@ function allocBuffers(){
 function applyView(vw,vh){
   var ow=W,oh=H;
   computeView(vw,vh);
-  if(img&&W===ow&&H===oh){if(!HUDL)computeLayouts();return false;}
+  if(img&&W===ow&&H===oh){computeLayouts();return false;}
   allocBuffers();
   computeLayouts();
   return true;
@@ -256,17 +258,18 @@ function buildWorld(seed){
     spawnSide*(12+layoutRng()*7));
   SPAWN.x=sp.x;SPAWN.z=sp.z;
   CRYSTAL_SPOTS.length=0;
-  for(var k=0;k<7;k++){
-    var zHi=206-k*24,zLo=zHi-18;
+  /* 10 blood shards in bands up the valley, alternating banks */
+  for(var k=0;k<10;k++){
+    var zHi=208-k*18,zLo=zHi-14;
     var side=k===0?spawnSide:((k%2)?-spawnSide:spawnSide);
     if(k>1&&layoutRng()<0.3)side=-side;
     var avoid=[SPAWN].concat(CRYSTAL_SPOTS);
     CRYSTAL_SPOTS.push(chooseSpot(zLo,zHi,k===0?9:10,k===0?17:28,
-      avoid,k===0?24:25,side));
+      avoid,k===0?24:19,side));
   }
   ENEMY_SPOTS.length=0;
-  /* 10 home brutes: one guarding each shard, three roaming */
-  for(k=0;k<7;k++){
+  /* 10 home brutes: one guarding each of the 10 shards */
+  for(k=0;k<10;k++){
     var cs=CRYSTAL_SPOTS[k],placed=null;
     for(var t=0;t<60&&!placed;t++){
       var ang=layoutRng()*6.283,dist=7+layoutRng()*4;
@@ -274,18 +277,13 @@ function buildWorld(seed){
       var ez=clamp(cs.z+Math.cos(ang)*dist,16,MAP-17);
       if(spotOk(ex,ez,[SPAWN],20)&&
          spotOk(ex,ez,CRYSTAL_SPOTS,5)&&
-         spotOk(ex,ez,ENEMY_SPOTS,13))placed={x:ex,z:ez};
+         spotOk(ex,ez,ENEMY_SPOTS,10))placed={x:ex,z:ez};
     }
     ENEMY_SPOTS.push(placed||{x:clamp(cs.x+8,16,MAP-17),z:cs.z+5});
   }
-  ENEMY_SPOTS.push(chooseSpot(145,165,9,22,
-    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
-  ENEMY_SPOTS.push(chooseSpot(105,125,9,22,
-    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
-  ENEMY_SPOTS.push(chooseSpot(68,90,9,22,
-    [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS),14,0));
   HEALTH_SPOTS.length=0;
-  [[168,188],[104,124],[42,62]].forEach(function(band){
+  /* 4 vials for the longer 10-shard run */
+  [[176,196],[132,152],[88,108],[44,64]].forEach(function(band){
     HEALTH_SPOTS.push(chooseSpot(band[0],band[1],10,26,
       [SPAWN].concat(CRYSTAL_SPOTS,ENEMY_SPOTS,HEALTH_SPOTS),13,0));
   });
@@ -398,7 +396,38 @@ function initialSeed(){
 }
 function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
   flash:0,cool:0,phase:rng()*6.28,id:0,shard:false,mini:false,speedMul:1,
-  stockSpeed:0,trailT:0};}
+  elite:'',stockSpeed:0,trailT:0,hpBonus:0};}
+/* difficulty escalation per shard collected (tier = G.got, 0..10):
+   brute HP 3,3,4,4,5,5,6,6,6,6,6 (bonus floor(tier/2) cap 3),
+   speed +4% per shard cap +25%, throw cooldown -5% per shard
+   cap -30%. Minis: +2.5% speed per shard cap +15%, +1 HP from
+   shard 4. Mutation rolls from stock, escalation applies on top. */
+function escHpBonus(){return Math.min(3,Math.floor(G.got/2));}
+function escSpeedMul(){return 1+Math.min(0.25,G.got*0.04);}
+function escCoolMul(){return 1-Math.min(0.30,G.got*0.05);}
+function eliteHp(e){
+  if(e.mini)return 2+(G.got>=4?1:0);
+  var base=e.elite==='shield'?5:(e.elite==='mortar'?4:3);
+  return base+escHpBonus();
+}
+function eliteSpeedMul(e){
+  if(e.mini)return 1+Math.min(0.15,G.got*0.025);
+  var f=e.elite==='shield'?0.8:(e.elite==='mortar'?0.85:
+    (e.elite==='splitter'?0.95:1));
+  return f*escSpeedMul();
+}
+function refreshEnemySpeed(e){
+  e.speed=e.stockSpeed*(e.speedMul||1)*eliteSpeedMul(e);
+}
+function applyEscalation(){
+  /* living brutes gain the new tier HP delta and speed at once */
+  enemies.forEach(function(e){
+    if(!e.alive)return;
+    var want=e.mini?(G.got>=4?1:0):escHpBonus();
+    if(want>(e.hpBonus||0)){e.hp+=want-(e.hpBonus||0);e.hpBonus=want;}
+    refreshEnemySpeed(e);
+  });
+}
 /* shard brutes: 25% chance to return once, 20s later, chain rolls
    again on the next death. Home brutes never respawn. */
 var pendingRespawns=[];
@@ -422,17 +451,19 @@ function updateRespawns(dt){
   for(var i=pendingRespawns.length-1;i>=0;i--){
     pendingRespawns[i].t-=dt;
     if(pendingRespawns[i].t>0)continue;
-    if(aliveBrutes()>=45){pendingRespawns[i].t=2;continue;} /* cap: retry */
-    pendingRespawns.splice(i,1);
-    spawnShardBrutes(0,rollSpeedMul()); /* ring + materialise + speed roll */
+    if(aliveBrutes()>=75){pendingRespawns[i].t=2;continue;} /* cap: retry */
+    var pr=pendingRespawns.splice(i,1)[0];
+    spawnShardBrutes(0,rollSpeedMul(),pr.elite||''); /* ring + materialise + speed roll, elite kept */
   }
 }
 function initEnemy(e){
-  e.x=e.homeX;e.z=e.homeZ;e.hp=e.mini?2:3;e.alive=true;e.flash=0;e.cool=0;
+  e.x=e.homeX;e.z=e.homeZ;e.hp=eliteHp(e);
+  e.hpBonus=e.mini?(G.got>=4?1:0):escHpBonus();
+  e.alive=true;e.flash=0;e.cool=0;
   e.state='idle';e.stateT=0;e.vx=0;e.vz=0;
   e.yaw=Math.atan2(SPAWN.x-e.x,-(SPAWN.z-e.z));
   e.stockSpeed=e.mini?7.5:3.5+((e.id*37)%10)*0.07;
-  e.speed=e.stockSpeed*(e.speedMul||1);e.trailT=0;
+  refreshEnemySpeed(e);e.trailT=0;
   e.throwBase=1.2+((e.id*53)%7)*0.1;
   e.throwCool=(0.4+e.id*0.23)/(e.speedMul||1);e.throwCount=0;
   e.windupKind='';e.throwKind='';e.lungeHit=false;
@@ -512,6 +543,57 @@ var SENT_B=[ /* horned hell brute, stride B */
 "...oo..oo...",
 "..oo....oo..",
 ".kkk....kkk."];
+var SHIELD_SPR=[ /* shield brute: bone shield across the front */
+"ss........ss",
+".ss......ss.",
+"..s.kkkk.s..",
+"...kddddk...",
+"...da..ad...",
+"..ssssssss..",
+".skkkkkkkkks.",
+".sksskksskss.",
+".skkkkkkkkks.",
+"ssskkkkkksss.",
+"....koook....",
+"....oooo....",
+"...kk..kk...",
+"...oo..oo...",
+"...oo..oo...",
+"..kkk..kkk.."];
+var SPLIT_SPR=[ /* splitter brute: bloated, cracked belly */
+"ss........ss",
+".ss......ss.",
+"..s.kkkk.s..",
+"...kddddk...",
+"...da..ad...",
+"...dddddd...",
+".kkkddddkkk.",
+"koookaoooook",
+"kooookaaoook",
+"koookkkooo ok".replace(' ',''),
+"ss.oooooo.ss",
+"...oooooo...",
+"...kk..kk...",
+"...oo..oo...",
+"...oo..oo...",
+"..kkk..kkk.."];
+var MORTAR_SPR=[ /* mortar brute: tube on the back, raised snout */
+".....kk.....",
+"....kCCk....",
+"ss..kCCk..ss",
+".ss.kkkk.ss.",
+"..skddddks..",
+"...da..ad...",
+"...dddddd...",
+".kkkddddkkk.",
+"koookaoooook",
+"koo.kook.ook",
+"ss..kook..ss",
+"....oooo....",
+"...kk..kk...",
+"...oo..oo...",
+"...oo..oo...",
+"..kkk..kkk.."];
 var FIRE_SPR=[ /* imp fireball, bright core, plain-renderer readable */
 "..ooo..",
 ".oaaaao",
@@ -625,12 +707,12 @@ function rectDither(x,y,w,h,col,amt){
 }
 
 /* ---------- game state ---------- */
-var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:12,mag:12,
+var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
-  lvx:0,lvz:0,airJumps:0,jumpWas:false,
+  lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dvx:0,dvz:0,dashWas:false};
   /* lvx/lvz: jump launch velocity, decays in air and on landing.
      airJumps: double jumps used since leaving the ground (max 1).
@@ -672,7 +754,7 @@ function startGame(){
   if(typeof settingsOpen!=='undefined'&&settingsOpen)return;
   resetRun();G.mode='playing';initAudio();
   syncNewValleyBtn();
-  showToast('FIND 7 BLOOD SHARDS');
+  showToast('FIND 10 BLOOD SHARDS');
 }
 function syncNewValleyBtn(){ /* canvas button, drawn per mode */ }
 function newValleyHit(clientX,clientY){
@@ -735,6 +817,10 @@ function sfx(name){
   else if(name==='windup')beep(180,520,0.32,'sine',0.035);
   else if(name==='throw')beep(520,140,0.22,'sawtooth',0.055);
   else if(name==='sniper')beep(880,240,0.18,'square',0.05);
+  else if(name==='crit'){beep(1200,300,0.22,'square',0.09);
+    setTimeout(function(){beep(180,60,0.25,'sawtooth',0.08);},60);}
+  else if(name==='clang')beep(1400,900,0.09,'square',0.05);
+  else if(name==='mortar')beep(300,900,0.5,'sine',0.04);
   else if(name==='lunge')beep(140,60,0.16,'sawtooth',0.07);
   else if(name==='reload')beep(140,90,0.12,'square',0.05);
   else if(name==='jump')beep(140,90,0.1,'sine',0.04);
@@ -785,7 +871,7 @@ function spawnParticles(x,y,z,col,n,spread){
 }
 function startReload(){
   if(G.reloadT>0||G.ammo===G.mag)return;
-  G.reloadT=0.9;sfx('reload');
+  G.reloadT=1.4;sfx('reload'); /* scarce: slower reload */
 }
 function fire(){
   if(G.mode!=='playing'||G.fireT>0||G.reloadT>0)return;
@@ -808,6 +894,19 @@ function fire(){
     if(!losClear(player.x,player.z,eyeY,e.x,e.z,ey))return;
     best=e;bestDist=dist;
   });
+  if(best&&best.elite==='shield'){
+    /* bone shield blocks the front arc: flank or dash behind */
+    var toPlayer=Math.atan2(player.x-best.x,-(player.z-best.z));
+    var facing=Math.atan2(Math.sin(toPlayer-best.yaw),
+      Math.cos(toPlayer-best.yaw));
+    if(Math.abs(facing)<1.05){
+      best.flash=0.08;G.hitmark=0.1;sfx('clang');
+      alertEnemy(best,player.x,player.z);
+      spawnParticles(best.x,heightAt(best.x,best.z)+1.5,best.z,15,10,5);
+      if(G.ammo<=0)startReload();
+      return;
+    }
+  }
   if(best){
     best.hp--;best.flash=0.12;G.hitmark=0.18;
     alertEnemy(best,player.x,player.z);
@@ -819,12 +918,19 @@ function fire(){
     spawnParticles(best.x,by,best.z,1,8,4);
     if(best.hp<=0){
       best.alive=false;G.kills++;sfx('kill');
-      if(best.shard&&rollRespawn())pendingRespawns.push({t:20});
-      healthDrops.push({x:best.x,z:best.z,
-        y:heightAt(best.x,best.z),t:0,amount:12});
+      if(best.shard&&rollRespawn())
+        pendingRespawns.push({t:20,elite:best.elite||''});
+      if(best.elite==='splitter'){
+        /* bursts into two minis, no orb of its own */
+        spawnMiniAt(best.x-1.2,best.z);
+        spawnMiniAt(best.x+1.2,best.z);
+        showToast('SPLITTER BURSTS');
+      }else healthDrops.push({x:best.x,z:best.z,
+        y:heightAt(best.x,best.z),t:0,amount:6});
       spawnParticles(best.x,by,best.z,13,20,6);
       spawnParticles(best.x,by,best.z,1,10,5);
-      showToast(best.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
+      if(best.elite!=='splitter')
+        showToast(best.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
     }else sfx('hit');
   }else{
     /* terrain impact puff along the shot line */
@@ -866,14 +972,33 @@ function collideTreesPlayer(){
 }
 /* shard escalation: collecting shard n spawns n+1 brutes in a ring
    around the player, materialising briefly, then hunting. */
-function spawnShardBrutes(n,speedMul){
+var eliteRollFn=null; /* harness hook: returns 0..1 */
+var eliteTypeFn=null; /* harness hook: returns type string */
+var ELITE_TYPES=['shield','splitter','mortar'];
+function aliveElites(){
+  var n=0;
+  enemies.forEach(function(e){if(e.alive&&e.elite)n++;});
+  return n;
+}
+function rollElite(n){
+  /* from shard 2, about 1 in 4 shard spawns is an elite, cap 10 */
+  if(n<2||aliveElites()>=10)return '';
+  var r=eliteRollFn?eliteRollFn():rng();
+  if(r>=0.25)return '';
+  if(eliteTypeFn)return eliteTypeFn();
+  return ELITE_TYPES[Math.floor(rng()*3)];
+}
+function spawnShardBrutes(n,speedMul,forceElite){
   var count=n+1,spawned=[];
+  /* ring tightens per shard: 14-24u early, 10-18u by shard 6 */
+  var ringMin=Math.max(10,14-G.got*0.67);
+  var ringMax=Math.max(18,24-G.got);
   var baseAng=rng()*6.283;
   for(var i=0;i<count;i++){
     var best=null,bestScore=-1e9;
     for(var t2=0;t2<70;t2++){
       var ang=baseAng+i*6.283/count+(rng()-0.5)*0.55;
-      var rad=14+rng()*10;
+      var rad=ringMin+rng()*(ringMax-ringMin);
       var x=player.x+Math.sin(ang)*rad,z=player.z+Math.cos(ang)*rad;
       if(x<10||x>MAP-11||z<10||z>MAP-11)continue;
       var h=heightAt(x,z);
@@ -898,7 +1023,7 @@ function spawnShardBrutes(n,speedMul){
       if(t2>18)break; /* good enough, keep spawn snappy */
     }
     if(!best){ /* wider deterministic scan before giving up */
-      var radii=[16,20,12,24,28];
+      var radii=[(ringMin+ringMax)/2,ringMax,ringMin,ringMax+4,ringMax+8];
       for(var ri=0;ri<radii.length&&!best;ri++)
         for(var ai=0;ai<24&&!best;ai++){
           var sang=baseAng+ai*6.283/24;
@@ -922,6 +1047,7 @@ function spawnShardBrutes(n,speedMul){
     }
     var e=makeEnemy(best.x,best.z);
     e.shard=true;
+    e.elite=forceElite!==undefined?forceElite:rollElite(n);
     e.speedMul=speedMul||1; /* first spawns stock, respawns mutated */
     e.id=nextEnemyId++;
     initEnemy(e);
@@ -969,7 +1095,12 @@ function spawnMiniBrute(){
     if(ok)best={x:x,z:z};
   }
   if(!best)return null;
-  var e=makeEnemy(best.x,best.z);
+  return spawnMiniAt(best.x,best.z,true);
+}
+function spawnMiniAt(x,z,fromLightning){
+  /* splitter minis may exceed the lightning cap briefly, hard cap 8 */
+  if(aliveMinis()>=(fromLightning?6:8))return null;
+  var e=makeEnemy(clamp(x,10,MAP-11),clamp(z,10,MAP-11));
   e.mini=true;e.id=nextEnemyId++;
   initEnemy(e);
   e.state='materialise';e.stateT=0.5;
@@ -979,7 +1110,7 @@ function spawnMiniBrute(){
   var by=heightAt(e.x,e.z)+0.7;
   spawnParticles(e.x,by,e.z,15,12,4);
   spawnParticles(e.x,by,e.z,1,8,3);
-  showToast('LIGHTNING SPAWNS A MINI-BRUTE');
+  if(fromLightning)showToast('LIGHTNING SPAWNS A MINI-BRUTE');
   return e;
 }
 function lightningKillMini(){
@@ -1140,13 +1271,20 @@ function attackTokenCount(){
   });
   return n;
 }
+var critRollFn=null; /* harness hook: returns 0..1 */
+function rollCrit(){
+  var r=critRollFn?critRollFn():rng();
+  return r<0.25; /* 25% crit, double damage */
+}
 function spawnFireball(x,y,z,vx,vy,vz,sniper,mul){
-  var fb={x:x,y:y,z:z,vx:vx,vy:vy,vz:vz,life:4,sniper:!!sniper,trailT:0,mul:mul||1};
+  var fb={x:x,y:y,z:z,vx:vx,vy:vy,vz:vz,life:4,sniper:!!sniper,trailT:0,mul:mul||1,
+    mortar:false,grav:0,tx:0,tz:0};
   fireballs.push(fb);
   return fb;
 }
 var throwRollFn=null; /* harness hook: returns 0..1 */
 function pickThrowKind(e,dist){
+  if(e.elite==='mortar')return 'mortar';
   /* Long range rolls sniper first: 20% sniper, else fan.
      Mid range fan, close range normal unless camping/cycle fan. */
   if(dist>18){
@@ -1166,8 +1304,37 @@ function throwFireballs(e){
   e.throwKind='';
   var fan=kind==='fan';
   var sniper=kind==='sniper';
+  var mortar=kind==='mortar';
   var speed=(sniper?26:20)*(e.speedMul||1); /* projectile speed scales with mutation */
+  /* from shard 3 brutes lead their shots: aim where you are
+     strafing to, near-intercept lead (1.1x naive travel, about 92% of true intercept) with spread, direction change dodges */
+  if(G.got>=3&&!mortar){
+    var travel=dist/Math.max(1,speed);
+    tx+=(player.vx||0)*travel*1.1;
+    tz+=(player.vz||0)*travel*1.1;
+    dx=tx-sx;dz=tz-sz;dist=Math.sqrt(dx*dx+dz*dz);
+  }
+  if(mortar){
+    /* ballistic arc over cover to where you stand, marker shows
+       the landing spot, splash 8 in radius 3.2, moving dodges */
+    if(G.got>=3){
+      var mTravel=clamp(dist/18,0.9,1.8);
+      tx+=(player.vx||0)*mTravel*0.55;
+      tz+=(player.vz||0)*mTravel*0.55;
+      dx=tx-sx;dz=tz-sz;dist=Math.sqrt(dx*dx+dz*dz);
+    }
+    var T=clamp(dist/18,0.9,1.8),grav=18;
+    var fb=spawnFireball(sx,sy,sz,dx/T,
+      (ty-sy)/T+0.5*grav*T,dz/T,false,e.speedMul||1);
+    fb.mortar=true;fb.grav=grav;fb.tx=tx;fb.tz=tz;fb.life=T+1;
+    e.throwCount++;
+    e.throwCool=(e.throwBase*1.9)/((e.speedMul||1))*escCoolMul();
+    sfx('mortar');
+    spawnParticles(sx,sy,sz,14,6,2);
+    return;
+  }
   var baseAng=Math.atan2(dx,-dz);
+  if(G.got>=3)baseAng+=(rng()-0.5)*0.03; /* lead spread */
   var angles=fan?[-0.15,0,0.15]:[0];
   for(var i=0;i<angles.length;i++){
     var ang=baseAng+angles[i];
@@ -1176,7 +1343,9 @@ function throwFireballs(e){
     spawnFireball(sx,sy,sz,vx,vy,vz,sniper,e.speedMul||1);
   }
   e.throwCount++;
-  e.throwCool=(e.throwBase+((e.throwCount*37+e.id*13)%5)*0.09)/(e.speedMul||1); /* fire rate scales with mutation */
+  var eliteCool=e.elite==='shield'?1.1:1;
+  e.throwCool=(e.throwBase+((e.throwCount*37+e.id*13)%5)*0.09)/
+    (e.speedMul||1)*escCoolMul()*eliteCool; /* mutation + escalation fire rate */
   sfx(sniper?'sniper':'throw');
   spawnParticles(sx,sy,sz,14,6,2);
 }
@@ -1191,6 +1360,7 @@ function updateFireballs(dt){
         vx:(rng()-0.5)*0.6,vy:0.6+rng()*0.8,vz:(rng()-0.5)*0.6,
         life:f.mul>1.4?0.45:0.32,col:f.sniper?15:14});
     }
+    if(f.grav)f.vy-=f.grav*dt; /* mortar arc */
     var speed=Math.sqrt(f.vx*f.vx+f.vy*f.vy+f.vz*f.vz);
     var steps=Math.max(1,Math.ceil(speed*dt/0.45));
     var dead=f.life<=0;
@@ -1199,10 +1369,19 @@ function updateFireballs(dt){
       if(f.x<2||f.z<2||f.x>MAP-2||f.z>MAP-2){dead=true;break;}
       if(f.y<heightAt(f.x,f.z)+0.15){
         spawnParticles(f.x,f.y+0.2,f.z,13,10,3.5);
+        if(f.mortar){
+          /* splash 8 in radius 3.2, marker telegraphed the spot */
+          var sdx=player.x-f.x,sdz=player.z-f.z;
+          spawnParticles(f.x,f.y+0.4,f.z,14,18,6);
+          if(sdx*sdx+sdz*sdz<3.2*3.2&&G.invulnT<=0){
+            G.invulnT=0.3;damagePlayer(8);
+          }
+        }
         dead=true;break;
       }
-      /* solid trunks block fireballs too: trees are cover */
-      for(var tj=0;tj<trees.length;tj++){
+      /* solid trunks block fireballs too: trees are cover.
+         Mortar arcs over them. */
+      for(var tj=0;!f.mortar&&tj<trees.length;tj++){
         var tt=trees[tj],tdx=f.x-tt.x,tdz=f.z-tt.z;
         if(tdx>2.0||tdx<-2.0||tdz>2.0||tdz<-2.0)continue;
         var fr=treeRadius(tt)*0.85;
@@ -1216,8 +1395,14 @@ function updateFireballs(dt){
       var dx=player.x-f.x,dy=py-f.y,dz=player.z-f.z;
       if(dx*dx+dy*dy+dz*dz<0.85*0.85){
         if(G.invulnT<=0){
-          G.invulnT=0.3;
-          damagePlayer(6);
+          G.invulnT=0.3; /* window stops fan multi-melt, crit included */
+          if(f.mortar)damagePlayer(8);
+          else if(rollCrit()){
+            damagePlayer(18); /* crit: double the 9 base */
+            G.hurt=0.85;sfx('crit');
+            showToast('CRIT -18');
+            spawnParticles(f.x,f.y,f.z,15,22,7);
+          }else damagePlayer(9);
         }
         spawnParticles(f.x,f.y,f.z,14,12,4);
         dead=true;break;
@@ -1325,8 +1510,18 @@ function faceToward(e,x,z,rate,dt){
   e.yaw+=clamp(diff,-rate*dt,rate*dt);
 }
 function updateEnemies(dt,eyeY){
+  var baseDt=dt;
   enemies.forEach(function(e){
+    dt=baseDt;
     if(!e.alive)return;
+    /* far brutes tick at half rate with doubled dt: 75+ horde
+       stays cheap, near combat untouched */
+    var fdx=player.x-e.x,fdz=player.z-e.z;
+    if(fdx*fdx+fdz*fdz>3600&&e.state!=='windup'&&e.state!=='lunge'&&
+       e.state!=='materialise'&&((G.tick+e.id)&1)){
+      e.aiAcc=(e.aiAcc||0)+dt;return;
+    }
+    var edt=dt+(e.aiAcc||0);e.aiAcc=0;dt=edt;
     if(e.flash>0)e.flash-=dt;
     if(e.cool>0)e.cool-=dt;
     if(e.throwCool>0)e.throwCool-=dt;
@@ -1358,7 +1553,7 @@ function updateEnemies(dt,eyeY){
           e.state='recover';e.stateT=0.32;
         }else{
           var ld=Math.max(0.001,dist);
-          var lungeV=e.mini?16:13*e.speedMul;
+          var lungeV=e.mini?16:13*e.speedMul*escSpeedMul();
           e.vx=dx/ld*lungeV;e.vz=dz/ld*lungeV;
           e.state='lunge';e.stateT=0.3;e.lungeHit=false;
           e.cool=e.mini?0.8:1.15;sfx('lunge');
@@ -1394,7 +1589,7 @@ function updateEnemies(dt,eyeY){
         }
       }
       if(Math.hypot(e.patrolX-e.x,e.patrolZ-e.z)>1.2)
-        steerTo(e,e.patrolX,e.patrolZ,1.25*e.speedMul,dt,false);
+        steerTo(e,e.patrolX,e.patrolZ,e.speed*0.36,dt,false);
       else{e.vx*=Math.max(0,1-dt*4);e.vz*=Math.max(0,1-dt*4);}
       if(see)alertEnemy(e,player.x,player.z);
     }else if(e.state==='alert'){
@@ -1434,7 +1629,18 @@ function updateEnemies(dt,eyeY){
       else{
         var tokens=attackTokenCount();
         var canAttack=tokens<4;
-        if(see&&canAttack&&dist<=5.6&&e.cool<=0){
+        if(e.elite==='mortar'&&see&&canAttack&&dist>=11&&dist<=34&&
+           e.throwCool<=0){
+          e.state='windup';e.windupKind='fire';e.throwKind='mortar';
+          e.stateT=Math.max(0.35,0.55/(e.speedMul||1));
+          sfx('windup');
+        }else if(e.elite==='mortar'&&dist<13){
+          /* mortar keeps its distance, backs away from melee range */
+          steerTo(e,e.x-dx,e.z-dz,e.speed,dt,
+            directBlocked(e,e.x-dx,e.z-dz));
+          e.state='chase';
+          faceToward(e,player.x,player.z,4.5,dt);
+        }else if(see&&canAttack&&dist<=5.6&&e.cool<=0){
           e.state='windup';e.windupKind='lunge';e.stateT=Math.max(0.25,0.4/e.speedMul);
           sfx('windup');
         }else if(see&&canAttack&&dist>=6.5&&dist<=25&&e.throwCool<=0){
@@ -1474,11 +1680,12 @@ function updateEnemies(dt,eyeY){
     }
     enemyMove(e,dt);
   });
-  updateFireballs(dt);
+  updateFireballs(baseDt);
 }
 
 function update(dt){
-  G.time+=dt;
+  G.time+=dt;G.tick++;
+  var prevPX=player.x,prevPZ=player.z;
   updateLightning(dt);
   if(G.shock<2)G.shock+=dt;
   if(G.mode==='menu'){G.menuYaw+=dt*0.14;updateParticles(dt);return;}
@@ -1596,10 +1803,10 @@ function update(dt){
       G.lavaAcc-=1;damagePlayer(1,true);sfx('lava');
     }
   }else G.lavaAcc=0;
-  /* overheal trickles back to 100 at 3 HP per second, 1 HP ticks
+  /* overheal trickles back to 100 at 6 HP per second, 1 HP ticks
      like lava but not hurting: no flash, no sound, stops at 100 */
   if(G.health>100){
-    G.overAcc+=dt*3;
+    G.overAcc+=dt*6;
     while(G.overAcc>=1&&G.health>100){G.overAcc-=1;G.health--;}
     if(G.health<=100)G.overAcc=0;
   }else G.overAcc=0;
@@ -1610,26 +1817,29 @@ function update(dt){
     var dx=c.x-player.x,dz=c.z-player.z;
     if(dx*dx+dz*dz<2.9){
       c.taken=true;G.got++;G.shock=0;sfx('pickup');
+      applyEscalation(); /* living brutes scale with the tier */
       G.health=Math.min(200,G.health+20); /* overheal cap 200 */
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
       spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
       /* every shard answers: shard n spawns n+1 brutes, 7th too,
          then the win screen shows over the fresh horde */
       spawnShardBrutes(G.got);
-      if(G.got>=7){
+      if(G.got>=10){
         G.mode='won';sfx('win');syncNewValleyBtn();
         if(document.exitPointerLock)document.exitPointerLock();
       }else showToast('THE VALLEY ANSWERS - '+(G.got+1)+' BRUTES');
     }
   });
+  if(dt>0){player.vx=(player.x-prevPX)/dt;
+    player.vz=(player.z-prevPZ)/dt;} /* for lead shots */
   updateHealth(dt);
   updateRespawns(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
   collideTreesPlayer(); /* knockback cannot shove you through a trunk */
   updateParticles(dt);
 }
-/* health lives on enemies: brute orbs +12, valley vials +25,
-   shards +20. Overheal cap 200, decays to 100 at 3 HP/s.
+/* health lives on enemies: brute orbs +6, valley vials +25,
+   shards +20. Overheal cap 200, decays to 100 at 6 HP/s.
    Only a full 200 leaves pickups where they are. */
 function healPlayer(amount,label){
   if(G.health>=200)return false;
@@ -1645,7 +1855,7 @@ function updateHealth(dt){
     d.t+=dt;
     if(d.t>=20){healthDrops.splice(i,1);continue;}
     var dx=d.x-player.x,dz=d.z-player.z;
-    if(dx*dx+dz*dz<2.9&&healPlayer(d.amount,'+12 HP'))
+    if(dx*dx+dz*dz<2.9&&healPlayer(d.amount,'+'+d.amount+' HP'))
       healthDrops.splice(i,1);
   }
   healthPickups.forEach(function(h){
@@ -1656,7 +1866,7 @@ function updateHealth(dt){
     }
     var dx=h.x-player.x,dz=h.z-player.z;
     if(dx*dx+dz*dz<2.9&&healPlayer(h.amount,'+25 HP')){
-      h.active=false;h.respawnT=30;
+      h.active=false;h.respawnT=60; /* scarce: slow vial return */
     }
   });
 }
@@ -1671,7 +1881,7 @@ function updateParticles(dt){
   }
 }
 /* ---------- renderer ---------- */
-var BB_MAX=440; /* 135 trees + up to 45 brutes + glow/fireballs/drops */
+var BB_MAX=640; /* 135 trees + 75 brutes + minis/elites/fireballs/drops */
 var bbX=new Float32Array(BB_MAX),bbZ=new Float32Array(BB_MAX),
     bbY=new Float32Array(BB_MAX),bbW=new Float32Array(BB_MAX),
     bbH=new Float32Array(BB_MAX),bbD=new Float32Array(BB_MAX),
@@ -1889,9 +2099,15 @@ function render(){
       ((e.state==='windup'||e.state==='materialise')?2:
       (e.mini?4:(e.speedMul<0.9?3:(e.speedMul>1.4?4:0))));
     /* slow mutant bulkier, fast mutant leaner, mini half height */
-    var eW=e.mini?0.95:(e.speedMul<0.9?2.15:(e.speedMul>1.4?1.65:1.9));
-    var eH=e.mini?1.35:(e.speedMul<0.9?2.85:2.7);
-    pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,2,eFlash,i,e.phase);
+    var eW=e.mini?0.95:(e.elite==='shield'?2.3:(e.elite==='splitter'?2.3:
+      (e.elite==='mortar'?2.0:(e.speedMul<0.9?2.15:
+      (e.speedMul>1.4?1.65:1.9)))));
+    var eH=e.mini?1.35:(e.elite==='mortar'?3.0:
+      (e.elite==='shield'?2.8:(e.elite==='splitter'?2.6:
+      (e.speedMul<0.9?2.85:2.7))));
+    var eType=e.elite==='shield'?7:(e.elite==='splitter'?8:
+      (e.elite==='mortar'?9:2));
+    pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,eType,eFlash,i,e.phase);
     if(e.state==='windup'&&e.windupKind==='fire'){
       /* raised claw glow, grows through the windup */
       var grx=Math.cos(e.yaw),grz=Math.sin(e.yaw);
@@ -1905,7 +2121,14 @@ function render(){
   for(i=0;i<fireballs.length;i++){
     var fb=fireballs[i];
     var fSize=(fb.sniper?1.15:0.95)*(fb.mul>1.4?0.8:(fb.mul<0.9?1.25:1));
+    if(fb.mortar)fSize=1.25;
     pushBB(fb.x,fb.z,fb.y-fSize/2,fSize,fSize,3,0,200+i,0);
+    if(fb.mortar){
+      /* landing marker: pulsing ring glow on the target spot */
+      var mPulse=2.6+Math.sin(G.time*10)*0.5;
+      pushBB(fb.tx,fb.tz,heightAt(fb.tx,fb.tz)+0.15,
+        mPulse,mPulse*0.45,10,6,400+i,0);
+    }
   }
   for(i=0;i<healthDrops.length;i++){
     var hd=healthDrops[i];
@@ -1935,13 +2158,19 @@ function render(){
     var sx=W/2+right/fwd*FOCAL;
     var dh=bbH[j]/fwd*FOCAL,dw=bbW[j]/fwd*FOCAL;
     var baseScreenY=HORIZON-(bbY[j]-camY)*FOCAL/fwd;
-    var spr=bbType[j]===0?TREE_SPR:(bbType[j]===1?CRYSTAL_SPR:
-      (bbType[j]===3?FIRE_SPR:(bbType[j]===4?GLOW_SPR:
-      (bbType[j]===5?ORB_SPR:(bbType[j]===6?HEALTH_SPR:
-      ((G.time*6+bbPhase[j])%2<1?SENT_A:SENT_B))))));
+    var spr=(G.time*6+bbPhase[j])%2<1?SENT_A:SENT_B;
+    if(bbType[j]===0)spr=TREE_SPR;
+    else if(bbType[j]===1)spr=CRYSTAL_SPR;
+    else if(bbType[j]===3)spr=FIRE_SPR;
+    else if(bbType[j]===4||bbType[j]===10)spr=GLOW_SPR;
+    else if(bbType[j]===5)spr=ORB_SPR;
+    else if(bbType[j]===6)spr=HEALTH_SPR;
+    else if(bbType[j]===7)spr=SHIELD_SPR;
+    else if(bbType[j]===8)spr=SPLIT_SPR;
+    else if(bbType[j]===9)spr=MORTAR_SPR;
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
-      bbFlash[j]===2?14:(bbFlash[j]===1?15:
-      (bbFlash[j]===3?-2:(bbFlash[j]===4?-3:-1))),
+      bbFlash[j]===2?14:(bbFlash[j]===1?15:(bbFlash[j]===6?1:
+      (bbFlash[j]===3?-2:(bbFlash[j]===4?-3:-1)))),
       (bbType[j]===1||bbType[j]>=5)?115:100);
     if(bbType[j]===1&&fwd<70){
       /* blood shard glow sparkle */
@@ -2027,8 +2256,12 @@ function layBox(list,label,x,y,w,h){
 function computeLayouts(){
   var boxes=[],compact=W<300,s=compact?1:2;
   var barH=compact?23:16;
+  /* FX button is DOM, 44px at top-right beside the timer:
+     reserve its footprint in internal pixels */
+  var fxW=Math.ceil(52*W/Math.max(1,VIEW_W));
+  var fxH=Math.ceil(50*H/Math.max(1,VIEW_H));
   var hpW=textW('HP',s),healthW=textW('100',s),timerW=textW('00:00',s);
-  var countW=textW('0/7',s),killsW=textW('KILLS 00',s);
+  var countW=textW('0/10',s),killsW=textW('KILLS 00',s);
   var L={compact:compact,s:s,barH:barH,boxes:boxes};
   if(compact){
     /* two rows: HP + timer, then shards + kills */
@@ -2036,12 +2269,12 @@ function computeLayouts(){
     L.barX=5+hpW+4;
     L.barW=Math.round(clamp(W*0.3,34,64));
     L.healthX=L.barX+L.barW+4;
-    L.timerX=W-5;L.timerY=3;
+    L.timerX=W-5-fxW;L.timerY=3;
     L.shardX=5;L.shardY=12;L.countX=5+10+3;L.countY=14;
     L.killsX=L.countX+countW+10;L.killsY=14;
   }else{
     var barW=Math.round(clamp(W*0.17,44,80));
-    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+timerW+5;
+    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+timerW+5+fxW;
     if(need>W)barW=Math.max(30,barW-(need-W));
     L.hpX=5;L.hpY=3;
     L.barX=5+hpW+4;L.barW=barW;
@@ -2049,33 +2282,35 @@ function computeLayouts(){
     L.shardX=L.healthX+healthW+12;L.shardY=1;
     L.countX=L.shardX+10+3;L.countY=3;
     L.killsX=L.countX+countW+12;L.killsY=3;
-    L.timerX=W-5;L.timerY=3;
+    L.timerX=W-5-fxW;L.timerY=3;
   }
   layBox(boxes,'topbar',0,0,W,barH);
   layBox(boxes,'hp',L.hpX,L.hpY,hpW,5*s);
   layBox(boxes,'hpbar',L.barX,compact?3:4,L.barW,compact?6:7);
   layBox(boxes,'health',L.healthX,L.hpY,healthW,5*s);
   layBox(boxes,'timer',L.timerX-timerW,L.timerY,timerW,5*s);
+  L.fx=layBox(boxes,'fx',W-fxW+Math.ceil(2*W/Math.max(1,VIEW_W)),0,
+    Math.ceil(44*W/Math.max(1,VIEW_W)),fxH);
   layBox(boxes,'shard',L.shardX,L.shardY,10,13);
   layBox(boxes,'shardcount',L.countX,L.countY,countW,5*s);
   layBox(boxes,'kills',L.killsX,L.killsY,killsW,5*s);
   /* ammo top right, clear of the touch buttons at the bottom */
   var ammoW=textW('RELOAD',s)+12,ammoH=5*s+7;
-  L.ammo=layBox(boxes,'ammo',W-ammoW,barH+1,ammoW,ammoH);
+  L.ammo=layBox(boxes,'ammo',W-ammoW,Math.max(barH+1,fxH+1),ammoW,ammoH);
   L.arrowY=barH+2;
   layBox(boxes,'shardarrow',W/2-41,L.arrowY,82,15);
   L.dashX=5;L.dashY=barH+3;L.dashW=52;
   layBox(boxes,'dash',L.dashX,L.dashY,L.dashW,7);
   L.mutedX=5;L.mutedY=barH+12;
   layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',1),5);
-  L.toastScale=fitScale('FIND 7 BLOOD SHARDS',W-24,2);
-  var toastW=Math.min(W-12,textW('FIND 7 BLOOD SHARDS',L.toastScale)+12);
+  L.toastScale=fitScale('FIND 10 BLOOD SHARDS',W-24,2);
+  var toastW=Math.min(W-12,textW('FIND 10 BLOOD SHARDS',L.toastScale)+12);
   L.toastY=barH+ammoH+7;
   layBox(boxes,'toast',W/2-toastW/2,L.toastY,toastW,5*L.toastScale+6);
   /* win / death block, centred */
   var eShort=H<160;
   var eTitle=fitScale('SHARDS CLAIMED',W-16,eShort?2:3);
-  var eLine=fitScale('ALL 7 BLOOD SHARDS FOUND',W-16,eShort?1:2);
+  var eLine=fitScale('ALL 10 BLOOD SHARDS FOUND',W-16,eShort?1:2);
   var eStats=fitScale('TIME 00:00 KILLS 00 SEED 000000',W-16,eShort?1:2);
   var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16,eShort?1:2);
   var eG1=eShort?6:12,eG2=eShort?5:10,eG3=eShort?8:16,eBtn=eShort?18:22;
@@ -2089,8 +2324,8 @@ function computeLayouts(){
     btnH:eBtn};
   layBox(boxes,'endtitle',W/2-textW('SHARDS CLAIMED',eTitle)/2,
     L.end.titleY,textW('SHARDS CLAIMED',eTitle),5*eTitle);
-  layBox(boxes,'endline',W/2-textW('ALL 7 BLOOD SHARDS FOUND',eLine)/2,
-    L.end.lineY,textW('ALL 7 BLOOD SHARDS FOUND',eLine),5*eLine);
+  layBox(boxes,'endline',W/2-textW('ALL 10 BLOOD SHARDS FOUND',eLine)/2,
+    L.end.lineY,textW('ALL 10 BLOOD SHARDS FOUND',eLine),5*eLine);
   layBox(boxes,'endretry',W/2-textW('CLICK OR TAP TO RETRY',eRetry)/2,
     L.end.retryY,textW('CLICK OR TAP TO RETRY',eRetry),5*eRetry);
   L.endNewBox=layBox(boxes,'endnewvalley',
@@ -2103,20 +2338,20 @@ function computeLayouts(){
   var med=H<230;
   var titleScale=fitScale('CRYSTAL VALE',panelW-16,
     short?2:(W<210?2:(med?3:4)));
-  var subScale=fitScale('FIND 7 BLOOD SHARDS',panelW-16,short?1:2);
+  var subScale=fitScale('FIND 10 BLOOD SHARDS',panelW-16,short?1:2);
   var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
     'SPACE JUMP X2 - SHIFT DASH',
     'R RELOAD - M MUTE',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
-    'SHARD BRUTES MAY RETURN - N NEW VALLEY'];
+    'ELITES FROM SHARD 2 - N NEW VALLEY'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
       'SHIFT DASH - R RELOAD','M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
-      'SHARD BRUTES MAY RETURN','N NEW VALLEY'];
+      'ELITES FROM SHARD 2','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
-      'SHARD BRUTES MAY RETURN - N NEW VALLEY'];
+      'ELITES FROM SHARD 2 - N NEW VALLEY'];
   var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
   var gap=H>260?10:((short||med)?4:6);
   var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
@@ -2140,8 +2375,8 @@ function computeLayouts(){
   layBox(mBoxes,'menuicon',M.iconX,M.iconY,iconW,iconH);
   layBox(mBoxes,'menutitle',W/2-textW('CRYSTAL VALE',titleScale)/2,
     M.titleY,textW('CRYSTAL VALE',titleScale),5*titleScale);
-  layBox(mBoxes,'menusub',W/2-textW('FIND 7 BLOOD SHARDS',subScale)/2,
-    M.subY,textW('FIND 7 BLOOD SHARDS',subScale),5*subScale);
+  layBox(mBoxes,'menusub',W/2-textW('FIND 10 BLOOD SHARDS',subScale)/2,
+    M.subY,textW('FIND 10 BLOOD SHARDS',subScale),5*subScale);
   layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',1)/2,
     M.guardY,textW('GUARDED BY HELL BRUTES',1),5);
   layBox(mBoxes,'menuseed',W/2-textW('SEED 000000',1)/2,
@@ -2217,7 +2452,7 @@ function drawViewmodelAndHud(){
   var bobX=Math.sin(G.bob)*2*gs/3,bobY2=Math.abs(Math.cos(G.bob))*2*gs/3;
   var gx=Math.round(W/2-gw/2+bobX);
   var gy=Math.round(H-gh+bobY2+G.recoil*7*gs/3);
-  if(G.reloadT>0)gy+=Math.round(Math.sin((0.9-G.reloadT)/0.9*Math.PI)*12*gs/3);
+  if(G.reloadT>0)gy+=Math.round(Math.sin((1.4-G.reloadT)/1.4*Math.PI)*12*gs/3);
   if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+gw/2-13*gs/2,gy-8*gs,gs);
   drawSpriteFlat(GUN_SPR,gx,gy,gs);
   /* HUD goes to the crisp overlay when shaders are on */
@@ -2252,7 +2487,7 @@ function drawViewmodelAndHud(){
   drawText(L.healthX,L.hpY,String(Math.ceil(G.health)),s,
     G.health>100?14:3);
   drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,1);
-  drawText(L.countX,L.countY,G.got+'/7',s,3);
+  drawText(L.countX,L.countY,G.got+'/10',s,3);
   drawText(L.killsX,L.killsY,'KILLS '+G.kills,s,3);
   drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
   /* ammo top right, clear of touch buttons */
@@ -2287,10 +2522,10 @@ function drawViewmodelAndHud(){
     rectDither(0,0,W,H,0,0.62);
     if(G.mode==='won'){
       drawText(W/2,E.titleY,'SHARDS CLAIMED',E.titleScale,14,'c');
-      drawText(W/2,E.lineY,'ALL 7 BLOOD SHARDS FOUND',E.lineScale,3,'c');
+      drawText(W/2,E.lineY,'ALL 10 BLOOD SHARDS FOUND',E.lineScale,3,'c');
     }else{
       drawText(W/2,E.titleY,'YOU DIED',E.titleScale,1,'c');
-      drawText(W/2,E.lineY,'SHARDS '+G.got+'/7',E.lineScale,3,'c');
+      drawText(W/2,E.lineY,'SHARDS '+G.got+'/10',E.lineScale,3,'c');
     }
     drawText(W/2,E.statsY,'TIME '+fmtTime(G.timer)+' KILLS '+G.kills+
       ' SEED '+WORLD_SEED,E.statsScale,3,'c');
@@ -2310,7 +2545,7 @@ function drawMenu(){
   drawSpriteFlat(CRYSTAL_SPR,M.iconX,M.iconY,M.iconScale);
   drawText(W/2,M.titleY,'CRYSTAL VALE',M.titleScale,14,'c');
   rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2,1);
-  drawText(W/2,M.subY,'FIND 7 BLOOD SHARDS',M.subScale,14,'c');
+  drawText(W/2,M.subY,'FIND 10 BLOOD SHARDS',M.subScale,14,'c');
   drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',1,3,'c');
   drawText(W/2,M.seedY,'SEED '+WORLD_SEED,1,13,'c');
   drawText(W/2,M.promptY,'CLICK OR TAP TO START',M.promptScale,
@@ -2794,7 +3029,14 @@ window.CrystalVale={
   setRespawnRoll:function(fn){respawnRollFn=fn;},
   rollSpeedMul:rollSpeedMul,
   setSpeedRoll:function(fn){speedRollFn=fn;},
-  spawnMiniBrute:spawnMiniBrute,lightningKillMini:lightningKillMini,
+  spawnMiniBrute:spawnMiniBrute,spawnMiniAt:spawnMiniAt,
+  lightningKillMini:lightningKillMini,
+  escalation:function(){return {tier:G.got,hpBonus:escHpBonus(),
+    speedMul:escSpeedMul(),coolMul:escCoolMul()};},
+  applyEscalation:applyEscalation,aliveElites:aliveElites,
+  setEliteRoll:function(fn){eliteRollFn=fn;},
+  setEliteType:function(fn){eliteTypeFn=fn;},
+  rollCrit:rollCrit,setCritRoll:function(fn){critRollFn=fn;},
   lightningRoll:lightningRoll,aliveMinis:aliveMinis,
   setLightningRoll:function(fn){lightningRollFn=fn;},
   pickThrowKind:pickThrowKind,

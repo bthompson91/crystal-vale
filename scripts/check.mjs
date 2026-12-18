@@ -30,7 +30,7 @@ ok(/maximum-scale=1/.test(html) && /user-scalable=no/.test(html) &&
    /viewport-fit=cover/.test(html), 'viewport zoom lock present');
 ok(/touch-action:none/.test(html) && /overscroll-behavior:none/.test(html),
    'touch-action + overscroll lock present');
-ok(html.includes('FIND 7 BLOOD SHARDS') && html.includes('GUARDED BY HELL BRUTES'),
+ok(html.includes('FIND 10 BLOOD SHARDS') && html.includes('GUARDED BY HELL BRUTES'),
    'hell objective text present');
 ok(!html.includes('AMBER CRYSTALS') && !html.includes('STONE SENTINELS'),
    'old happy objective text gone');
@@ -86,7 +86,7 @@ const CV = sandbox.CrystalVale;
 ok(!!CV, 'boots and exposes CrystalVale');
 ok(CV.state().mode === 'menu', 'starts in menu');
 ok(CV.state().trees >= 100, 'trees >= 100 (' + CV.state().trees + ')');
-ok(CV.crystals.length === 7, '7 blood shards');
+ok(CV.crystals.length === 10, '10 blood shards');
 ok(CV.enemies.length === 10, '10 home enemies');
 
 function frameStats() {
@@ -130,8 +130,10 @@ const ammo0 = CV.state().ammo;
 CV.fire();
 ok(CV.state().ammo === ammo0 - 1, 'fire drops ammo');
 CV.G.ammo = 0; CV.update(0.2); CV.fire(); // triggers reload
-for (let i = 0; i < 70; i++) CV.update(1 / 60);
-ok(CV.state().ammo === 12, 'auto reload refills mag');
+ok(CV.G.mag === 8, 'magazine is 8 rounds');
+ok(CV.G.reloadT > 1.2, 'reload slower, 1.4s (' + CV.G.reloadT.toFixed(2) + ')');
+for (let i = 0; i < 100; i++) CV.update(1 / 60);
+ok(CV.state().ammo === 8, 'auto reload refills mag to 8');
 
 // enemy kill: teleport in front of an enemy, aim, shoot 3x
 const e = CV.enemies[0];
@@ -146,8 +148,8 @@ for (const c of CV.crystals) {
   CV.teleport(c.x, c.z);
   CV.update(1 / 60);
 }
-ok(CV.state().got === 7, 'all shards collectable');
-ok(CV.state().mode === 'won', 'win state at 7 shards');
+ok(CV.state().got === 10, 'all 10 shards collectable');
+ok(CV.state().mode === 'won', 'win state at 10 shards');
 
 // restart + death
 CV.start();
@@ -244,12 +246,19 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
   ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
   const key = lay.hud.boxes.filter(b =>
     ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills',
-     'ammo', 'toast', 'shardarrow'].includes(b.label));
+     'ammo', 'toast', 'shardarrow', 'fx'].includes(b.label));
   let clash = '';
   for (let i = 0; i < key.length; i++)
     for (let j = i + 1; j < key.length; j++)
       if (overlaps(key[i], key[j])) clash = key[i].label + '/' + key[j].label;
   ok(!clash, name + ' key HUD boxes do not overlap' + (clash ? ' (' + clash + ')' : ''));
+  {
+    const fx = lay.hud.boxes.find(b => b.label === 'fx');
+    const tm = lay.hud.boxes.find(b => b.label === 'timer');
+    ok(fx && tm && fx.x >= tm.x + tm.w && fx.y <= tm.y + 2 &&
+       fx.w * vw / v.W >= 40 && fx.h * vh / v.H >= 40,
+       name + ' FX button beside timer, 40px+ tap target');
+  }
   CV.render();
   const cols = new Set(CV.buf32).size;
   ok(cols >= 10, name + ' frame varied colours (' + cols + ')');
@@ -385,6 +394,8 @@ for (let z = 40; z < 216 && !arenaSpot; z += 4) {
 }
 ok(!!arenaSpot, 'AI arena spot found');
 function aiReset() {
+  CV.setCritRoll(() => 0.9); /* no crit unless a test forces it */
+  CV.setLightningRoll(() => 0.9); /* no mini spawns unless forced */
   CV.start();
   CV.enemies.forEach(e => { e.alive = false; });
   CV.fireballs.length = 0;
@@ -412,7 +423,7 @@ function simAI(seconds, dt, fn) {
     if (fn) fn(i * dt);
   }
 }
-// windup precedes fireball, stationary player hit for 6
+// windup precedes fireball, stationary player hit for 9
 aiReset();
 {
   const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
@@ -422,8 +433,8 @@ aiReset();
     if (CV.fireballs.length) sawBall = true;
   });
   ok(sawWindup && sawBall, 'fireball windup precedes spawn');
-  ok(CV.state().health === 94,
-     'stationary player hit by fireball for 6 (health ' + CV.state().health + ')');
+  ok(CV.state().health === 91,
+     'stationary player hit by fireball for 9 (health ' + CV.state().health + ')');
 }
 // strafing player dodges a single throw
 aiReset();
@@ -565,6 +576,8 @@ aiReset();
     const e = placeBrute(CV.enemies[0], hillPair.x, hillPair.z);
     simAI(1.5);
     ok(CV.fireballs.length === 0, 'no throws without line of sight');
+    e.alive = false; /* isolate terrain blocking from the brute */
+    CV.G.health = 100; CV.G.invulnT = 0; /* shard heal may have fired */
     const sy = CV.heightAt(hillPair.x, hillPair.z) + 1.55;
     CV.spawnFireball(hillPair.x, sy, hillPair.z, 0, 0, 20, false);
     simAI(1.2);
@@ -657,8 +670,8 @@ aiReset();
   for (let i = 0; i < 3; i++)
     CV.spawnFireball(CV.player.x, py, CV.player.z - 2, 0, 0, 20, false);
   simAI(0.6);
-  ok(CV.state().health === 94,
-     'invuln window caps fan hit at 6 (health ' + CV.state().health + ')');
+  ok(CV.state().health === 91,
+     'invuln window caps fan hit at 9 (health ' + CV.state().health + ')');
 }
 
 // lightning ambience: timer bounds, flash lift, thunder, darker ambient
@@ -937,9 +950,9 @@ function bootFresh(storageData, glMode, search) {
   for (const seed of seeds) {
     CV.newValley(seed);
     const bad = (why) => { allValid = false; worst = seed + ':' + why; };
-    if (CV.crystals.length !== 7) bad('shard count');
+    if (CV.crystals.length !== 10) bad('shard count');
     if (CV.enemies.length !== 10) bad('brute count');
-    if (CV.healthPickups.length !== 3) bad('health count');
+    if (CV.healthPickups.length !== 4) bad('health count');
     if (CV.trees.length < 100) bad('tree count ' + CV.trees.length);
     if (CV.heightAt(CV.spawn.x, CV.spawn.z) <= 1.15) bad('spawn in lava');
     for (const c of CV.crystals) {
@@ -955,7 +968,7 @@ function bootFresh(storageData, glMode, search) {
       for (let j = i + 1; j < CV.crystals.length; j++) {
         const d = Math.hypot(CV.crystals[i].x - CV.crystals[j].x,
           CV.crystals[i].z - CV.crystals[j].z);
-        if (d < 20) bad('shards bunched ' + d.toFixed(1));
+        if (d < 15) bad('shards bunched ' + d.toFixed(1));
       }
     for (const e of CV.enemies) {
       if (CV.heightAt(e.homeX, e.homeZ) <= 1.15) bad('brute in lava');
@@ -969,7 +982,7 @@ function bootFresh(storageData, glMode, search) {
       for (let j = i + 1; j < CV.enemies.length; j++) {
         const d = Math.hypot(CV.enemies[i].homeX - CV.enemies[j].homeX,
           CV.enemies[i].homeZ - CV.enemies[j].homeZ);
-        if (d < 10) bad('brute homes bunched ' + d.toFixed(1));
+        if (d < 8) bad('brute homes bunched ' + d.toFixed(1));
       }
     for (const h of CV.healthPickups) {
       if (CV.heightAt(h.x, h.z) <= 1.15) bad('health in lava');
@@ -1007,7 +1020,7 @@ function bootFresh(storageData, glMode, search) {
 {
   CV.newValley(1337);
   CV.start();
-  // brute kill drops a +12 orb
+  // brute kill drops a +6 orb (scarce pack)
   const e = CV.enemies[0];
   CV.enemies.forEach(x => x.alive = false);
   e.alive = true; e.hp = 1; e.state = 'chase';
@@ -1017,36 +1030,36 @@ function bootFresh(storageData, glMode, search) {
   CV.update(0.2);
   CV.fire();
   ok(!e.alive && CV.healthDrops.length === 1 &&
-     CV.healthDrops[0].amount === 12, 'brute kill drops +12 health orb');
+     CV.healthDrops[0].amount === 6, 'brute kill drops +6 health orb');
   CV.G.health = 50;
   CV.teleport(CV.healthDrops[0].x, CV.healthDrops[0].z);
   CV.update(1 / 60);
-  ok(CV.G.health === 62 && CV.healthDrops.length === 0,
-     'orb pickup heals +12');
+  ok(CV.G.health === 56 && CV.healthDrops.length === 0,
+     'orb pickup heals +6');
   // overheal: pickup at 100 collects into overheal, cap 200
   CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
-    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 6 });
   CV.G.health = 100;
   CV.update(1 / 60);
-  ok(CV.G.health === 112 && CV.healthDrops.length === 0,
-     'orb at 100 overheals to 112');
+  ok(CV.G.health === 106 && CV.healthDrops.length === 0,
+     'orb at 100 overheals to 106');
   CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
-    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 6 });
   CV.G.health = 195;
   CV.update(1 / 60);
   ok(CV.G.health === 200 && CV.healthDrops.length === 0,
      'orb heal caps at 200');
   // despawn after 20s
   CV.healthDrops.push({ x: CV.player.x + 30, z: CV.player.z,
-    y: 3, t: 19.9, amount: 12 });
+    y: 3, t: 19.9, amount: 6 });
   CV.update(0.2);
   ok(CV.healthDrops.length === 0, 'orb despawns after 20 seconds');
-  // fixed vial: +25, respawn 30s
+  // fixed vial: +25, respawn 60s (scarce pack)
   const vial = CV.healthPickups[0];
   CV.G.health = 50;
   CV.teleport(vial.x, vial.z);
   CV.update(1 / 60);
-  ok(CV.G.health === 75 && !vial.active && vial.respawnT > 29,
+  ok(CV.G.health === 75 && !vial.active && vial.respawnT > 59,
      'health vial heals +25 and starts respawn');
   CV.teleport(CV.spawn.x, CV.spawn.z);
   vial.respawnT = 0.01;
@@ -1197,7 +1210,7 @@ function bootFresh(storageData, glMode, search) {
   for (let i = 0; i < 60; i++) CV.update(1 / 60);
   ok(spawned.every(e => e.state !== 'materialise'),
      'spawned brutes wake and hunt');
-  // collect through shard 6: 7 more, cumulative 35
+  // collect through shard 6: 7 more, cumulative 35 spawned
   for (let n = 2; n <= 6; n++) {
     const before = CV.enemies.length;
     CV.G.health = 100; CV.G.invulnT = 2;
@@ -1209,13 +1222,20 @@ function bootFresh(storageData, glMode, search) {
   }
   ok(CV.G.got === 6 && CV.enemies.length === 37,
      'cumulative brutes after shard 6 = 37 (' + CV.enemies.length + ')');
-  // 7th shard spawns 8, then win
-  CV.G.health = 100; CV.G.invulnT = 2;
-  const last = CV.crystals.find(c2 => !c2.taken);
-  CV.teleport(last.x, last.z);
-  CV.update(1 / 60);
-  ok(CV.enemies.length === 45 && CV.state().mode === 'won',
-     'shard 7 spawns 8 brutes then win screen (45 total)');
+  // shards 7-9 spawn 8/9/10, shard 10 spawns 11 then win, 75 total
+  for (let n = 7; n <= 10; n++) {
+    const before = CV.enemies.length;
+    CV.G.health = 100; CV.G.invulnT = 2;
+    const c = CV.crystals.find(c2 => !c2.taken);
+    CV.teleport(c.x, c.z);
+    CV.update(1 / 60);
+    if (n === 9) ok(CV.enemies.length - before === 10,
+      'shard 9 spawns exactly 10 brutes');
+    if (n === 10) ok(CV.enemies.length - before === 11,
+      'shard 10 spawns exactly 11 brutes');
+  }
+  ok(CV.enemies.length === 75 && CV.state().mode === 'won',
+     'shard 10 spawns 11 then win screen (75 total)');
   // reset clears spawned brutes
   CV.start();
   ok(CV.enemies.length === 10 && CV.G.got === 0,
@@ -1234,10 +1254,12 @@ function bootFresh(storageData, glMode, search) {
   CV.G.health = 100; CV.G.invulnT = 0;
   for (let i = 0; i < 210 && CV.G.health === 100; i++) CV.update(1 / 60);
   ok(CV.G.health < 100, 'spawned brute fireball damages player');
-  // frame time at max horde, 45 brutes
+  // frame time at max horde, 75 brutes + 6 minis, elites included
   CV.start();
-  for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
-  ok(CV.enemies.length === 45, 'max horde staged at 45 brutes');
+  for (let n = 1; n <= 10; n++) CV.spawnShardBrutes(n);
+  for (let i = 0; i < 6; i++) CV.spawnMiniBrute();
+  ok(CV.enemies.length === 81,
+     'max horde staged at 75 brutes + 6 minis (' + CV.enemies.length + ')');
   for (let i = 0; i < 60; i++) { CV.G.invulnT = 9; CV.update(1 / 60); }
   const t0 = Date.now();
   for (let i = 0; i < 60; i++) {
@@ -1245,7 +1267,7 @@ function bootFresh(storageData, glMode, search) {
     CV.update(1 / 60); CV.render();
   }
   const ms = (Date.now() - t0) / 60;
-  console.log('info - update+render at 45 brutes ' + ms.toFixed(2) +
+  console.log('info - update+render at 75 brutes + 6 minis ' + ms.toFixed(2) +
     ' ms/frame in node (VM CPU throttled; iPhone unverified)');
   ok(ms < 400, 'max horde frame loop completes in node');
   ok(CV.attackTokenCount() <= 4, 'attack tokens still cap at 4');
@@ -1302,11 +1324,11 @@ function bootFresh(storageData, glMode, search) {
      'ledge walk-off keeps double jump');
   for (let i = 0; i < 120 && !CV.player.grounded; i++) CV.update(1 / 60);
 
-  // overheal decay: 137 to 134 in 1s, no hurt flash, stops at 100
+  // overheal decay: 137 to 131 in 1s at 6 HP/s, no hurt flash
   CV.teleport(CV.spawn.x, CV.spawn.z);
   CV.G.health = 137; CV.G.hurt = 0; CV.G.overAcc = 0;
   CV.update(1);
-  ok(CV.G.health === 134, 'overheal decays 3 HP in 1s (health ' +
+  ok(CV.G.health === 131, 'overheal decays 6 HP in 1s (health ' +
      CV.G.health + ')');
   ok(CV.G.hurt === 0, 'overheal decay is not hurting, no flash');
   CV.G.health = 102;
@@ -1322,7 +1344,7 @@ function bootFresh(storageData, glMode, search) {
   // pickup left in place only at full 200
   CV.healthDrops.length = 0;
   CV.healthDrops.push({ x: CV.player.x, z: CV.player.z,
-    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 12 });
+    y: CV.heightAt(CV.player.x, CV.player.z), t: 0, amount: 6 });
   CV.G.health = 200;
   CV.update(1 / 60);
   ok(CV.healthDrops.length === 1 && CV.G.health === 200,
@@ -1458,15 +1480,15 @@ function bootFresh(storageData, glMode, search) {
   ok(!home.alive && CV.pendingRespawns.length === 0,
      'home brute death never respawns');
   CV.setLightningRoll(() => 0.9); /* no mini spawn during cap sim */
-  // cap 45 alive: respawn delays instead of spawning over cap
+  // cap 75 alive: respawn delays instead of spawning over cap
   CV.start();
-  for (let n = 1; n <= 7; n++) CV.spawnShardBrutes(n);
+  for (let n = 1; n <= 10; n++) CV.spawnShardBrutes(n);
   CV.pendingRespawns.push({ t: 0.01 });
   const capCount = CV.enemies.length;
   CV.update(0.1);
   ok(CV.enemies.length === capCount && CV.pendingRespawns.length === 1 &&
      CV.pendingRespawns[0].t > 1,
-     'cap 45 delays respawn, no spawn over cap');
+     'cap 75 delays respawn, no spawn over cap');
   // reset clears pending respawns
   CV.start();
   ok(CV.pendingRespawns.length === 0 && CV.enemies.length === 10,
@@ -1621,6 +1643,181 @@ function bootFresh(storageData, glMode, search) {
      'restart clears minis back to 10 home');
 }
 
+// 2g. difficulty packs: escalation, elites, scarcity, crit, 10 shards
+{
+  CV.setLightningRoll(() => 0.9);
+  CV.setCritRoll(() => 0.9);
+  CV.newValley(1337);
+  CV.start();
+  ok(CV.crystals.length === 10 && CV.healthPickups.length === 4 &&
+     CV.enemies.length === 10,
+     '10 shards, 4 vials, 10 home brutes (one per shard)');
+  // escalation table at shard 0 / 5 / 9
+  const escAt = (got) => { CV.G.got = got; return CV.escalation(); };
+  let esc = escAt(0);
+  ok(esc.hpBonus === 0 && esc.speedMul === 1 && esc.coolMul === 1,
+     'escalation shard 0: HP+0 speed x1.00 cool x1.00');
+  esc = escAt(5);
+  ok(esc.hpBonus === 2 && Math.abs(esc.speedMul - 1.20) < 1e-9 &&
+     Math.abs(esc.coolMul - 0.75) < 1e-9,
+     'escalation shard 5: HP+2 speed x1.20 cool x0.75');
+  esc = escAt(9);
+  ok(esc.hpBonus === 3 && Math.abs(esc.speedMul - 1.25) < 1e-9 &&
+     Math.abs(esc.coolMul - 0.70) < 1e-9,
+     'escalation shard 9 capped: HP+3 speed x1.25 cool x0.70');
+  // living brute gains HP and speed when tier rises
+  CV.G.got = 0;
+  const liv = CV.enemies[0];
+  liv.alive = true; liv.hp = 3; liv.hpBonus = 0;
+  const speed0 = liv.speed;
+  CV.G.got = 6; CV.applyEscalation();
+  ok(liv.hp === 6 && liv.speed > speed0 * 1.2,
+     'living brute scales: hp 3 to 6, speed up (' +
+     speed0.toFixed(2) + ' to ' + liv.speed.toFixed(2) + ')');
+  CV.G.got = 0;
+  // spawn ring tightens by shard 6
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.G.got = 6;
+  const ring = CV.spawnShardBrutes(6);
+  const ringD = ring.map(e =>
+    Math.hypot(e.x - CV.player.x, e.z - CV.player.z));
+  ok(ring.length === 7 && Math.max(...ringD) <= 22.5,
+     'shard 6 spawn ring tightened, max ' +
+     Math.max(...ringD).toFixed(1) + 'u');
+  // lead shots from shard 3: constant strafe gets hit
+  const treeHome = CV.trees.map(t => [t.x, t.z]);
+  CV.trees.forEach(t => { t.x = 8; t.z = 248; }); /* clear lane */
+  aiReset();
+  CV.G.got = 3;
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+    e.speedMul = 1; e.throwKind = 'normal'; e.throwCount = 0;
+    CV.setYaw(0); /* D strafes +x, matching vx */
+    CV.player.vx = 11; CV.player.vz = 0;
+    CV.throwFireballs(e);
+    CV.keys['d'] = true;
+    for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
+    CV.keys['d'] = false;
+    ok(CV.G.health === 91,
+       'lead shot hits constant strafe after shard 3 (health ' +
+       CV.G.health + ')');
+  }
+  // direction change after the throw dodges the lead shot
+  aiReset();
+  CV.G.got = 3;
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+    e.speedMul = 1; e.throwKind = 'normal'; e.throwCount = 0;
+    CV.setYaw(0); /* D strafes +x, matching vx */
+    CV.player.vx = 11; CV.player.vz = 0;
+    CV.throwFireballs(e);
+    CV.keys['a'] = true;
+    for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
+    CV.keys['a'] = false;
+    ok(CV.G.health === 100, 'direction change dodges lead shot');
+  }
+  CV.G.got = 0;
+  CV.trees.forEach((t, i) => { t.x = treeHome[i][0]; t.z = treeHome[i][1]; });
+  // elite mix: forced rolls from shard 2, none on shard 1
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.setEliteRoll(() => 0.1);
+  CV.setEliteType(() => 'shield');
+  const s1 = CV.spawnShardBrutes(1);
+  ok(s1.every(e => !e.elite), 'no elites on shard 1 spawns');
+  const s2 = CV.spawnShardBrutes(2);
+  ok(s2.length === 3 && s2.every(e => e.elite === 'shield'),
+     'forced elite roll makes shard 2 spawns elites');
+  CV.setEliteRoll(() => 0.9);
+  const s3 = CV.spawnShardBrutes(3);
+  ok(s3.every(e => !e.elite), 'failed elite roll spawns normal brutes');
+  CV.setEliteRoll(null); CV.setEliteType(null);
+  // shield blocks front, rear shots damage
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 9);
+    e.elite = 'shield'; e.hp = 5;
+    e.yaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    CV.setYaw(0);
+    CV.update(0.2); CV.fire();
+    ok(e.hp === 5 && e.alive, 'shield blocks frontal shot');
+    e.yaw += Math.PI; /* back turned */
+    CV.update(0.2); CV.fire();
+    ok(e.hp === 4, 'rear shot damages shield brute');
+    e.elite = '';
+  }
+  // splitter bursts into exactly 2 minis, no orb of its own
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 8);
+    e.elite = 'splitter'; e.hp = 1; e.shard = false;
+    const minis0 = CV.aliveMinis(), drops0 = CV.healthDrops.length;
+    CV.setYaw(0);
+    CV.update(0.2); CV.fire();
+    ok(!e.alive && CV.aliveMinis() === minis0 + 2 &&
+       CV.healthDrops.length === drops0,
+       'splitter bursts into 2 minis, no orb');
+    e.elite = '';
+  }
+  // mortar arcs over a tree, splash hits stationary, misses moved
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 20);
+    e.elite = 'mortar'; e.throwKind = 'mortar'; e.speedMul = 1;
+    const tree = CV.trees[0];
+    const saved = { x: tree.x, z: tree.z, y: tree.y };
+    tree.x = arenaSpot.x; tree.z = arenaSpot.z - 10;
+    tree.y = CV.heightAt(tree.x, tree.z);
+    CV.throwFireballs(e);
+    ok(CV.fireballs.length === 1 && CV.fireballs[0].mortar &&
+       Math.abs(CV.fireballs[0].tx - CV.player.x) < 0.01,
+       'mortar lobbed with landing marker target');
+    for (let i = 0; i < 180 && CV.fireballs.length; i++) CV.update(1 / 60);
+    ok(CV.G.health === 92,
+       'mortar splash hits stationary player for 8 (health ' +
+       CV.G.health + ')');
+    tree.x = saved.x; tree.z = saved.z; tree.y = saved.y;
+    // moved player dodges the marker
+    CV.G.health = 100; CV.G.invulnT = 0;
+    e.x = arenaSpot.x; e.z = arenaSpot.z - 20; e.throwKind = 'mortar';
+    CV.throwFireballs(e);
+    CV.teleport(CV.player.x + 9, CV.player.z);
+    for (let i = 0; i < 180 && CV.fireballs.length; i++) CV.update(1 / 60);
+    ok(CV.G.health === 100, 'moving off the marker dodges mortar splash');
+    e.elite = '';
+  }
+  // crit: forced crit 18, normal 9, distribution, dash, overheal
+  aiReset();
+  {
+    const py = () => CV.heightAt(CV.player.x, CV.player.z) + 1.15;
+    CV.setCritRoll(() => 0.1);
+    CV.spawnFireball(CV.player.x, py(), CV.player.z - 2, 0, 0, 20, false);
+    simAI(0.6);
+    ok(CV.G.health === 82 && /CRIT/.test(CV.G.toast),
+       'forced crit deals 18 with CRIT toast (health ' + CV.G.health + ')');
+    CV.G.health = 150; CV.G.invulnT = 0;
+    CV.spawnFireball(CV.player.x, py(), CV.player.z - 2, 0, 0, 20, false);
+    for (let i = 0; i < 60 && CV.fireballs.length; i++) CV.update(1 / 60);
+    ok(CV.G.health > 130.5 && CV.G.health < 132.5,
+       'overheal absorbs crit 150 to about 132 (decay aside, ' +
+       CV.G.health.toFixed(1) + ')');
+    CV.G.health = 100; CV.G.invulnT = 0; CV.player.dashT = 0.5;
+    CV.spawnFireball(CV.player.x, py(), CV.player.z - 2, 0, 0, 20, false);
+    simAI(0.6);
+    ok(CV.G.health === 100, 'dash i-frames negate crit');
+    CV.player.dashT = 0;
+    CV.setCritRoll(null);
+    let crits = 0;
+    for (let i = 0; i < 1000; i++) if (CV.rollCrit()) crits++;
+    ok(crits > 180 && crits < 320,
+       'crit roll near 25% (' + crits + '/1000)');
+    CV.setCritRoll(() => 0.9);
+  }
+  CV.setLightningRoll(null);
+}
+
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();
@@ -1726,7 +1923,7 @@ writePng('frame-arrow.png');
   const ox = CV.player.x + fx * 7 + rx * 2.5;
   const oz = CV.player.z + fz * 7 + rz * 2.5;
   CV.healthDrops.push({ x: ox, z: oz, y: CV.heightAt(ox, oz),
-    t: 0, amount: 12 });
+    t: 0, amount: 6 });
   CV.enemies.forEach(e => e.alive = false);
   CV.G.toastT = 0;
   CV.render();
@@ -1787,6 +1984,32 @@ CV.G.flash = 0.9; CV.G.flashT = 0;
 CV.render();
 writePng('frame-lightning.png');
 CV.G.flash = 0; CV.G.flashT = 9;
+
+// elites shot: shield + splitter + mortar with landing marker
+CV.setViewport(1280, 720);
+aiReset();
+{
+  const types = ['shield', 'splitter', 'mortar'];
+  types.forEach((t, i) => {
+    const e = placeBrute(CV.enemies[i],
+      arenaSpot.x + (i - 1) * 4.2, arenaSpot.z - 12 - (i === 1 ? 1.5 : 0));
+    e.elite = t; e.state = 'chase';
+    e.yaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+  });
+  const mortar = CV.enemies[2];
+  mortar.throwKind = 'mortar';
+  CV.throwFireballs(mortar);
+  CV.teleport(CV.player.x - 6, CV.player.z); /* marker lands in view */
+  for (let i = 0; i < 34; i++) CV.update(1 / 60);
+  CV.enemies.slice(0, 3).forEach(e => {
+    e.state = 'chase'; e.flash = 0; e.throwCool = 999;
+    e.yaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+  });
+  CV.setYaw(0.18);
+  CV.G.toastT = 0;
+  CV.render();
+}
+writePng('frame-elites.png');
 
 // shader previews (software approximation, node has no GLSL):
 // portal menu + settings panel, tall aspect

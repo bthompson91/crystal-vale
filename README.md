@@ -1,7 +1,7 @@
 # Crystal Vale
 
 Voxel-space browser FPS prototype. One scorched valley, one lava flow,
-7 blood shards, 10 horned hell brutes guarding them.
+10 blood shards, 10 horned hell brutes guarding them, one per shard.
 
 Built on the principles of
 [monteslu/retro-3d-ridge](https://github.com/monteslu/retro-3d-ridge):
@@ -32,11 +32,20 @@ Open `index.html`, or play the GitHub Pages build.
   you slide around them, brutes do too, and they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
-- Collect all 7 blood shards. Brutes take 3 hits. Every shard
-  escalates: collecting shard number n spawns n+1 fresh brutes in a
-  ring around you, so the 1st shard spawns 2, the 6th spawns 7 and
-  the 7th spawns 8. They materialise glowing for half a second,
-  then hunt you. Shard brutes have a 25% chance of respawning about
+- Collect all 10 blood shards. Every shard escalates twice over.
+  Collecting shard number n spawns n+1 fresh brutes in a ring
+  around you, so the 1st shard spawns 2, the 6th spawns 7 and the
+  10th spawns 11 (65 spawned across a run, 75 with the home 10).
+  The ring tightens from 14-24m early to 10-18m by shard 6. They
+  materialise glowing for half a second, then hunt you. Each shard
+  also scales every brute: HP 3 rising to 6 by shard 6, speed +4%
+  per shard capped at +25%, throw cooldown -5% per shard capped
+  at -30%. From shard 3 brutes lead their shots, aiming where you
+  are strafing to, so change direction or dash. From shard 2,
+  about 1 in 4 spawned brutes is an elite: shield brutes block
+  frontal shots (flank them), splitters burst into two mini-brutes
+  on death, and mortar brutes lob arcing fireballs over tree cover
+  onto a marked landing spot (splash 8, move off the marker). Shard brutes have a 25% chance of respawning about
   20 seconds after you kill them, and the roll repeats each death.
   A respawned brute rolls speed fresh from stock: 50% chance 25%
   slower (bulkier, darker), 10% chance 50% faster (leaner, ember
@@ -53,16 +62,20 @@ Open `index.html`, or play the GitHub Pages build.
   menu. Add `?seed=1234` to the URL to replay that exact valley, or
   tap NEW VALLEY (or press N on the menu and end screens) for another
   one. Dying and retrying keeps the same valley.
-- Health lives on the enemies. Killing a brute drops a glowing orb
-  worth +12 HP, gone after 20 seconds. Three health vials (+25 HP)
-  sit in each valley and respawn 30 seconds after pickup. Each blood
-  shard also heals +20 HP. Healing can overheal past 100, up to
-  200. Overheal trickles back down to 100 at 3 HP per second; it
-  does not hurt, it just fades. Only a full 200 leaves pickups in
-  place.
+- Health and ammo are scarce. Killing a brute drops a glowing orb
+  worth +6 HP, gone after 20 seconds (splitters drop none, their
+  minis do). Four health vials (+25 HP) sit in each valley and
+  respawn 60 seconds after pickup. Each blood shard also heals
+  +20 HP. Healing can overheal past 100, up to 200. Overheal
+  trickles back down to 100 at 6 HP per second; it does not hurt,
+  it just fades. Only a full 200 leaves pickups in place. The gun
+  holds 8 rounds and reloads slowly (1.4s), so reload timing
+  matters. Reserve ammo is infinite.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
-  orb aimed at where you stand, so keep strafing. Fans of three and
+  orb for 9 damage with a 25% crit chance for 18 (CRIT toast,
+  bigger flash). Before shard 3 they aim at where you stand, so
+  keep strafing; after that they lead you, so change direction. Fans of three and
   faster sniper shots mix in at long range (20% of throws past 18m,
   longer windup), up to four throwers at once, but every
   throw is telegraphed, nothing homes, and terrain blocks fireballs,
@@ -123,4 +136,4 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: double jump, overheal to 200, dash with 2.5s refresh, 10 home brutes, shard brutes 25% respawn.
+Latest: 10 shards, per-shard escalation, elite brutes (shield, splitter, mortar), scarce health and ammo, fireballs 9 damage with 25% crit for 18.

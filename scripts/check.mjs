@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -3358,6 +3359,11 @@ function bootFresh(storageData, glMode, search) {
     }
     ok(stemOk, '4 sampled stems embedded as mp3 (' +
        Math.round(totalKb) + 'KB raw)');
+    const riffBuf = Buffer.from(
+      block.match(/riff:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
+    ok(createHash('sha256').update(riffBuf).digest('hex')
+         .startsWith('624db2bfd1836363'),
+       'riff stem is the octave-down rhythm guitar render');
     const st = CV.audio.state();
     ok(Math.abs(st.stemLoop - 16 * 60 / 118) < 0.001 &&
        st.stemNames.join() === 'quiet,drums,riff,melody',

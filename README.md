@@ -221,7 +221,8 @@ Open `index.html`, or play the GitHub Pages build.
   embedded in the file as 4-bar loops crossfaded by intensity.
   Layered sound effects stay procedural. Original composition. The score adapts: quiet running gets a sparse
   drop A drone, heartbeat kick, distant metal and quiet delay plucks;
-  combat is a distorted guitar/bass chug riff in drop A (55 Hz root),
+  combat is a distorted guitar/bass chug riff in drop A, rhythm
+  guitar dropped an octave onto the 55 Hz root with bass tucked under,
   open-string hits grouped 1-2-1-3-1-1 with rests between groups,
   palm-muted double-tracked with chromatic accents at 118 BPM,
 open hi-hat on every quarter beat, hella distorted parallel blend. Kick hits exactly

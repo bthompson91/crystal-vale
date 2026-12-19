@@ -166,7 +166,11 @@ Open `index.html`, or play the GitHub Pages build.
   everything for a moment, thunder rumbling after. Always on, not a
   shader setting.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
-- Settings (FX button beside the timer, Esc, or P) has seven shader
+- Announcer voice reads the major banners (shard lock counts, shard
+  wakes, double dash, glory kill, weapon spawns and pickups, win and
+  death) pitched down an octave with a silly big reverb. Generated
+  offline with Piper TTS, embedded in the page, mute-aware.
+- Settings (SETTINGS plate on the start and end screens, Esc, or P) has seven shader
   checkboxes plus a Soundtrack toggle, all on by default, choices
   remembered on the device (panel scrolls on short screens):
   Hell post FX (heat haze, glow, damage fringe, low-health vignette),

@@ -62,20 +62,18 @@ ok(html.includes('safe-area-inset-right') &&
    'touch buttons respect safe-area insets');
 {
   const tbtn = html.match(/\.tbtn\{[^}]*\}/)[0];
-  const gear = html.match(/#gearBtn\{[^}]*\}/)[0];
-  ok(!tbtn.includes('border-radius') && !gear.includes('border-radius') &&
+  ok(!tbtn.includes('border-radius') &&
      tbtn.includes('background:transparent') &&
      tbtn.includes('color:transparent') &&
-     gear.includes('background:transparent') &&
-     gear.includes('color:transparent') &&
      !html.includes('clip-path'),
-     'DOM touch + FX buttons are transparent hit areas only');
+     'DOM touch buttons are transparent hit areas only');
+  ok(!html.includes('gearBtn') && !html.includes('gearEl'),
+     'FX button removed: no DOM plate, CSS or handlers');
   ok(html.includes('function drawTouchPlates()') &&
      html.includes('function drawPlate(p,box)') &&
      html.includes('drawText(tx,ty,label,sc'),
      'plates + labels drawn in HUD pixel buffer, pixel font');
-  ok(tbtn.includes('clamp(64px,17vmin,80px)') &&
-     gear.includes('width:44px;height:44px'),
+  ok(tbtn.includes('clamp(64px,17vmin,80px)'),
      'button sizes unchanged by restyle');
 }
 ok(html.includes('orientationchange') && html.includes('visualViewport'),
@@ -282,18 +280,23 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
   ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
   const key = lay.hud.boxes.filter(b =>
     ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills', 'foes',
-     'ammo', 'toast', 'shardarrow', 'pickuparrow', 'fx'].includes(b.label));
+     'ammo', 'toast', 'shardarrow', 'pickuparrow'].includes(b.label));
   let clash = '';
   for (let i = 0; i < key.length; i++)
     for (let j = i + 1; j < key.length; j++)
       if (overlaps(key[i], key[j])) clash = key[i].label + '/' + key[j].label;
   ok(!clash, name + ' key HUD boxes do not overlap' + (clash ? ' (' + clash + ')' : ''));
   {
-    const fx = lay.hud.boxes.find(b => b.label === 'fx');
     const tm = lay.hud.boxes.find(b => b.label === 'timer');
-    ok(fx && tm && fx.x >= tm.x + tm.w && fx.y <= tm.y + 2 &&
-       fx.w * vw / v.W >= 40 && fx.h * vh / v.H >= 40,
-       name + ' FX button beside timer, 40px+ tap target');
+    ok(!lay.hud.boxes.some(b => b.label === 'fx') && tm &&
+       tm.x + tm.w >= v.W - 6,
+       name + ' no FX box, timer reclaims top-right corner');
+    const ms = lay.menu.boxes.find(b => b.label === 'menusettings');
+    const mn = lay.menu.boxes.find(b => b.label === 'menunewvalley');
+    const es = lay.hud.boxes.find(b => b.label === 'endsettings');
+    const en = lay.hud.boxes.find(b => b.label === 'endnewvalley');
+    ok(ms && mn && es && en && !overlaps(ms, mn) && !overlaps(es, en),
+       name + ' SETTINGS plate beside/under NEW VALLEY, no overlap');
   }
   CV.render();
   const cols = new Set(CV.buf32).size;
@@ -313,12 +316,12 @@ ok(stateAfter.health === stateBefore.health &&
   CV.setViewport(393, 852);
   CV.start();
   CV.setTouchUI(false);
-  ok(CV.touchPlates().map(p => p.id).join() === 'gearBtn',
-     'desktop shows FX plate only');
+  ok(CV.touchPlates().length === 0,
+     'desktop shows no touch plates, no FX plate');
   CV.setTouchUI(true);
   const plates = CV.touchPlates();
-  ok(plates.map(p => p.label).join() === 'FX,FIRE,JUMP,DASH,WEAPON',
-     'touch plates FX/FIRE/JUMP/DASH/WEAPON (' +
+  ok(plates.map(p => p.label).join() === 'FIRE,JUMP,DASH,WEAPON',
+     'touch plates FIRE/JUMP/DASH/WEAPON, no FX (' +
      plates.map(p => p.label).join() + ')');
   ok(plates.every(p => p.x >= 0 && p.y >= 0 &&
      p.x + p.w <= CV.W && p.y + p.h <= CV.H),
@@ -998,6 +1001,29 @@ function bootFresh(storageData, glMode, search) {
   b.winListeners.keydown.forEach(fn => fn({ key: 'p', preventDefault() {} }));
   ok(!b.CV.settings().open && !b.CV.settings().paused,
      'P key closes settings and resumes');
+  // SETTINGS plate on menu + end screens, none during play
+  {
+    const lay = b.CV.layout();
+    const ms = lay.menu.boxes.find(x => x.label === 'menusettings');
+    const cx = (ms.x + ms.w / 2) / b.CV.W * 800;
+    const cy = (ms.y + ms.h / 2) / b.CV.H * 450;
+    b.CV.G.mode = 'menu';
+    ok(b.CV.settingsHit(cx, cy), 'menu SETTINGS plate hit-tests');
+    b.CV.G.mode = 'playing';
+    ok(!b.CV.settingsHit(cx, cy), 'no settings plate during gameplay');
+    b.CV.G.mode = 'dead';
+    const es = lay.hud.boxes.find(x => x.label === 'endsettings');
+    ok(b.CV.settingsHit((es.x + es.w / 2) / b.CV.W * 800,
+       (es.y + es.h / 2) / b.CV.H * 450),
+       'death screen SETTINGS plate hit-tests');
+    b.CV.G.mode = 'won';
+    ok(b.CV.settingsHit((es.x + es.w / 2) / b.CV.W * 800,
+       (es.y + es.h / 2) / b.CV.H * 450),
+       'win screen SETTINGS plate hit-tests');
+    ok(html.includes('settingsHit(ev.clientX,ev.clientY)') &&
+       html.includes('settingsHit(ev.changedTouches[0].clientX'),
+       'click and touch route SETTINGS plate to openSettings');
+  }
   // reboot with stored all-off choices restores them, no GL created
   const b2 = bootFresh(storage, 'ok');
   const s2 = b2.CV.settings();
@@ -3272,6 +3298,46 @@ function bootFresh(storageData, glMode, search) {
      'mute silences master and scheduler');
   CV.audio.setMuted(false);
   ok(CV.audio.state().masterGain > 0, 'unmute restores master');
+  // announcer voice: clip table, banner mapping, mute gate, cooldown
+  {
+    const want = ['find10','kill1','kill2','kill3','kill4','kill5',
+      'wakes','doubledash','glory','shield','splitter','lightspawn',
+      'lightclaim','won','dead','shotgunspawn','gotshotgun',
+      'supershotgunspawn','gotsupershotgun','chaingunspawn',
+      'gotchaingun','rocketlauncherspawn','gotrocketlauncher',
+      'plasmariflespawn','gotplasmarifle','soulcannonspawn',
+      'gotsoulcannon'];
+    const have = CV.voiceClips();
+    ok(want.every(k => have.includes(k)) && have.length === want.length,
+       'voice clip table covers ' + want.length + ' banners');
+    const block = html.match(/var VOICE_CLIPS=\{([\s\S]*?)\};/)[1];
+    let clipsOk = true, clipBytes = 0;
+    for (const m of block.matchAll(/(\w+):'([A-Za-z0-9+/=]+)'/g)) {
+      const buf = Buffer.from(m[2], 'base64');
+      clipBytes += buf.length;
+      const mp3 = buf.subarray(0, 3).toString() === 'ID3' ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+      if (!mp3 || buf.length < 3000 || buf.length > 20000) clipsOk = false;
+    }
+    ok(clipsOk && clipBytes > 100000 && clipBytes < 300000,
+       'embedded clips are sane mp3s (' + Math.round(clipBytes / 1024) +
+       'KB total)');
+    ok(CV.voiceKeyFor('KILL 1 BRUTE TO WAKE THE SHARD') === 'kill1' &&
+       CV.voiceKeyFor('KILL 5 BRUTES TO WAKE THE SHARD') === 'kill5' &&
+       CV.voiceKeyFor('THE SHARD WAKES') === 'wakes' &&
+       CV.voiceKeyFor('GOT SOUL CANNON') === 'gotsoulcannon' &&
+       CV.voiceKeyFor('PLASMA RIFLE SPAWNED') === 'plasmariflespawn' &&
+       CV.voiceKeyFor('CRIT -18') === null &&
+       CV.voiceKeyFor('+24 BULLETS') === null,
+       'banner text maps to clips, minor toasts stay silent');
+    actx.currentTime += 10;
+    ok(CV.announce('glory') && CV.voiceState().last === 'glory',
+       'announce plays through audio graph');
+    ok(!CV.announce('glory'), 'per-banner cooldown blocks spam');
+    CV.audio.setMuted(true);
+    ok(!CV.announce('wakes'), 'mute gates announcer voice');
+    CV.audio.setMuted(false);
+  }
   // soundtrack off stops scheduling, SFX still work
   CV.setSetting('music', false);
   const nb2 = CV.audio.state().notes.length;

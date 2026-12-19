@@ -2715,8 +2715,8 @@ function bootFresh(storageData, glMode, search) {
 // 2g8. jump pads: seeded placement, launch, cooldown, rearm
 {
   const P = CV.padTiming;
-  ok(P.vy === 14 && P.fwd === 7 && P.cool === 1 && P.r === 1.6,
-     'pad launch vy 14, forward 7, cooldown 1s, radius 1.6');
+  ok(P.vy === 16.5 && P.fwd === 11 && P.cool === 1 && P.r === 1.6,
+     'pad launch vy 16.5, forward 11, cooldown 1s, radius 1.6');
   ok(CV.jumpPads.length === 7, '7 jump pads per valley');
   ok(CV.jumpPads.every(p => p.y > 1.7 &&
      Math.abs(CV.heightAt(p.x, p.z) - p.y) < 0.01),
@@ -2750,10 +2750,22 @@ function bootFresh(storageData, glMode, search) {
   aiReset();
   CV.teleport(pad.x, pad.z); CV.setYaw(0);
   CV.update(1 / 60);
-  ok(CV.player.vy === 14 && !CV.player.grounded &&
-     CV.player.airJumps === 0 && CV.player.lvz < -6.9 &&
-     Math.abs(CV.player.lvx) < 0.01 && CV.G.dashFx >= 0.9,
-     'step on pad launches vy 14 forward, double jump ready');
+  ok(CV.player.vy === 16.5 && !CV.player.grounded &&
+     CV.player.airJumps === 0 && CV.player.lvz < -10.9 &&
+     Math.abs(CV.player.lvx) < 0.01 && CV.G.dashFx >= 1 &&
+     CV.player.padAir,
+     'step on pad launches vy 16.5 fwd 11, double jump ready');
+  // squash-and-stretch: compress first, then overshoot, then rest
+  pad.springT = 0.45;
+  const sq = CV.padSpring(pad);
+  pad.springT = 0.3;
+  const ov = CV.padSpring(pad);
+  pad.springT = 0;
+  const rest = CV.padSpring(pad);
+  ok(sq.h < 0.6 && sq.w > 1.2 && ov.h > 1.2 &&
+     rest.h === 1 && rest.w === 1,
+     'pad squash h ' + sq.h.toFixed(2) + ' overshoot h ' +
+     ov.h.toFixed(2) + ' rest 1');
   ok(!pad.armed && pad.coolT > 0.9, 'pad disarms, 1s cooldown starts');
   // apex near 3x jump height, landing costs no health
   CV.player.lvx = 0; CV.player.lvz = 0;
@@ -2762,8 +2774,8 @@ function bootFresh(storageData, glMode, search) {
     CV.update(1 / 60);
     apex = Math.max(apex, CV.player.yOff);
   }
-  ok(apex > 4.6 && apex < 5.8,
-     'pad apex ' + apex.toFixed(2) + 'u, near 3x jump 1.82u');
+  ok(apex > 7 && apex < 8.2,
+     'pad apex ' + apex.toFixed(2) + 'u with hang, 4x jump');
   ok(CV.player.grounded && CV.G.health === 100,
      'pad landing, no fall damage');
   // double jump still fires after a pad launch
@@ -2778,7 +2790,7 @@ function bootFresh(storageData, glMode, search) {
   aiReset();
   CV.teleport(pad.x, pad.z); CV.setYaw(0);
   CV.keys['d'] = true; CV.update(1 / 60); CV.keys['d'] = false;
-  ok(CV.player.lvx > 6.9, 'strafe input launches sideways');
+  ok(CV.player.lvx > 10.9, 'strafe input launches sideways');
   // standing on it never retriggers; leaving rearms it
   aiReset();
   CV.teleport(pad.x, pad.z); CV.setYaw(0);
@@ -2792,7 +2804,7 @@ function bootFresh(storageData, glMode, search) {
   CV.teleport(pad.x + 6, pad.z); CV.update(1 / 60);
   ok(pad.armed, 'leaving the pad rearms it');
   CV.teleport(pad.x, pad.z); CV.update(1 / 60);
-  ok(CV.player.vy === 14, 'rearmed pad launches again');
+  ok(CV.player.vy === 16.5, 'rearmed pad launches again');
   // brutes do not use pads
   aiReset();
   const brute = placeBrute(CV.enemies[0], pad.x, pad.z, 'chase');
@@ -3124,7 +3136,7 @@ function bootFresh(storageData, glMode, search) {
     CV.sfx(n, CV.player.x + 3, CV.player.z - 3);
     const made = (counts.osc || 0) + (counts.noise || 0) - before;
     if (made < 1) { sfxOk = false; console.log('info - sfx silent: ' + n); }
-    if (n === 'shoot' && made < 3) sfxOk = false;
+    if (n === 'shoot' && made < 2) sfxOk = false; /* sampled, fallback 2 */
     if (n === 'clang' && made < 3) sfxOk = false;
   }
   ok(sfxOk, 'all ' + names.length + ' named SFX schedule layered nodes');
@@ -3345,6 +3357,52 @@ function bootFresh(storageData, glMode, search) {
     CV.audio.setMuted(true);
     ok(!CV.announce('wakes'), 'mute gates announcer voice');
     CV.audio.setMuted(false);
+  }
+  // real SFX samples: pistol and shotgun embedded, super at 0.75
+  {
+    ok(CV.sfxClips.includes('pistol') &&
+       CV.sfxClips.includes('shotgun') &&
+       CV.sfxClips.includes('banner') &&
+       CV.sfxClips.includes('chaingun') &&
+       CV.sfxClips.includes('rocket') &&
+       CV.sfxClips.includes('plasma') &&
+       CV.sfxClips.includes('scream') &&
+       CV.sfxClips.includes('soul') &&
+       CV.sfxClips.includes('reload') &&
+       CV.sfxClips.includes('explosion') &&
+       CV.sfxClips.includes('thunder'),
+       'real pistol/shotgun/banner/chaingun/rocket/plasma/scream');
+    const block2 = html.match(/var SFX_CLIPS=\{([\s\S]*?)\};/)[1];
+    let sfxOk = true;
+    for (const m of block2.matchAll(/(\w+):'([A-Za-z0-9+/=]+)'/g)) {
+      const buf = Buffer.from(m[2], 'base64');
+      const mp3 = buf.subarray(0, 3).toString() === 'ID3' ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+      if (!mp3 || buf.length < 3000 || buf.length > 30000) sfxOk = false;
+    }
+    ok(sfxOk, 'embedded SFX clips are sane trimmed mp3s');
+    ok(CV.placeholderClips.length === 33 &&
+       html.includes('PLACEHOLDER_MAP'),
+       '33 CC0 placeholder SFX embedded');
+    ok(html.includes('chainSrc.loop=true') &&
+       html.includes('stopChaingunLoop') &&
+       html.includes("playSfxClip('shotgun',sup?0.75:") &&
+       html.includes("playSfxClip('pistol',0.96+Math.random()*0.08"),
+       'super shotgun rate 0.75, pistol pitch varies per shot');
+  }
+  // pistol semi-auto: tap fires, holding does not
+  {
+    aiReset(); CV.switchWeapon(0); CV.G.reloadT=0; CV.G.fireT=0;
+    const a0 = CV.G.ammo;
+    CV.fire(); const a1 = CV.G.ammo;
+    CV.G.fireT = 0; CV.fire(true); CV.fire(true);
+    ok(a1 === a0 - 1 && CV.G.ammo === a1,
+       'pistol tap fires once, held fire does not auto fire');
+    CV.G.fireT = 0; CV.fire();
+    ok(CV.G.ammo === a1 - 1, 'pistol second tap fires again');
+    CV.grantWeapon(3); CV.switchWeapon(3); const b0 = CV.ammoPool().bullets;
+    CV.G.fireT = 0; CV.G.reloadT = 0; CV.fire(true);
+    ok(CV.ammoPool().bullets < b0, 'chaingun held fire still auto fires');
   }
   // real sampled stems: embedded mp3 loops, bar-accurate, crossfade
   {

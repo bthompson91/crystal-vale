@@ -50,8 +50,9 @@ Open `index.html`, or play the GitHub Pages build.
 - Seven jump pads sit spread up the valley: neon aqua rings with
   glowing runes and a searchlight beam straight up into the sky,
   so you can spot one across the valley. The beam dims while the
-  pad cools down. Step on one and it launches you up about 5.3 units
-  (near three times jump height) and forwards in your move
+  pad cools down. Step on one and it squashes, then launches you up about 7.6 units
+  (over four times jump height, with a hang at the top) and
+  forwards fast in your move
   direction, or facing if standing still. Air control and your
   double jump stay live, landing costs nothing, and the pad only
   rearms once you step off it. Brutes do not use them. Handy for

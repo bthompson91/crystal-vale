@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Crystal Vale</title>
+<title>Shards of Sheol</title>
 <style>
   html,body{margin:0;padding:0;background:#0a0608;height:100%;overflow:hidden;
     position:fixed;inset:0;width:100%;touch-action:none;overscroll-behavior:none;
@@ -73,13 +73,15 @@
 <button id="gearBtn" type="button" aria-label="Settings">FX</button>
 <div id="settingsPanel" role="dialog" aria-label="Shader settings">
   <h2>SETTINGS</h2>
-  <p>Shader effects are on by default. Turn them off for the plain game.</p>
+  <p>Effects and soundtrack are on by default. Turn them off for the plain game.</p>
   <label class="setRow"><input type="checkbox" id="setPost" checked>
     <span>Hell post FX<small>Heat haze, glow, damage fringe</small></span></label>
   <label class="setRow"><input type="checkbox" id="setLiving" checked>
     <span>Living sky and lava<small>Smoke sky, flowing lava</small></span></label>
   <label class="setRow"><input type="checkbox" id="setPortal" checked>
     <span>Portal menu and win<small>Portal backdrop, shard shockwave</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setMusic" checked>
+    <span>Soundtrack<small>Adaptive score, quiet to combat</small></span></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
   <button id="settingsClose" type="button">CLOSE</button>
 </div>
@@ -752,7 +754,7 @@ function resetRun(){
 }
 function startGame(){
   if(typeof settingsOpen!=='undefined'&&settingsOpen)return;
-  resetRun();G.mode='playing';initAudio();
+  resetRun();G.mode='playing';initAudio();sfx('start');
   syncNewValleyBtn();
   showToast('FIND 10 BLOOD SHARDS');
 }
@@ -784,56 +786,410 @@ function newValley(seed){
 }
 function showToast(s){G.toast=s;G.toastT=2.6;}
 
-/* ---------- tiny procedural audio ---------- */
+/* ---------- procedural audio: adaptive score + layered SFX ----------
+   Original composition and synthesis, no samples or external files.
+   Quiet moments: sparse low drone, heartbeat, distant metal, plucks
+   in delay. Combat: driving kick/snare/hats and a syncopated low
+   distorted riff. Intensity follows alert brutes, fireballs, recent
+   damage and low health, smoothed and bar-quantised. */
 var AC=null;
+var AU={ready:false,manual:false,voices:[],nodes:0,peak:0,notes:[],
+  intensity:0.08,target:0.08,layerI:0.08,heat:0,duck:1,step:0,bar:0,
+  nextT:0,timer:null,lastSfx:{},sfxCount:{},bpm:140,root:55,
+  master:null,musicBus:null,sfxBus:null,riffBus:null,delaySend:null,
+  noiseBuf:null,stepSide:1};
+function musicOn(){return typeof SET==='undefined'||SET.music!==false;}
+function audioPanGain(x,z){
+  if(x===undefined||x===null)return {pan:0,gain:1,dist:0};
+  var dx=x-player.x,dz=z-player.z,dist=Math.sqrt(dx*dx+dz*dz);
+  var ang=Math.atan2(dx,-dz);
+  var rel=Math.atan2(Math.sin(ang-player.yaw),Math.cos(ang-player.yaw));
+  return {pan:clamp(Math.sin(rel),-1,1)*0.85,
+    gain:clamp(14/(14+dist),0.12,1),dist:dist};
+}
+function pruneVoices(now){
+  AU.voices=AU.voices.filter(function(v){return v.end>now;});
+}
+function voiceOk(prio,now){
+  pruneVoices(now);
+  if(AU.voices.length>=42&&prio<3)return false;
+  if(AU.voices.length>=28&&prio<2)return false;
+  if(AU.voices.length>=18&&prio<1)return false;
+  return true;
+}
+function regVoice(end,prio){
+  AU.voices.push({end:end,prio:prio||1});
+  if(AU.voices.length>AU.peak)AU.peak=AU.voices.length;
+}
+function makeDistortion(){
+  var ws=AC.createWaveShaper(),curve=new Float32Array(256);
+  for(var i=0;i<256;i++){var x=i/128-1;
+    curve[i]=(3+18)*x/(3+18*Math.abs(x));}
+  ws.curve=curve;return ws;
+}
+function initAudioWith(ctx,manual){
+  if(AU.ready&&AC===ctx)return true;
+  try{
+    AC=ctx;AU.manual=!!manual;
+    var comp=AC.createDynamicsCompressor();
+    comp.threshold.value=-14;comp.knee.value=18;comp.ratio.value=8;
+    comp.attack.value=0.003;comp.release.value=0.24;
+    comp.connect(AC.destination);
+    AU.master=AC.createGain();AU.master.gain.value=G.muted?0:0.9;
+    AU.master.connect(comp);
+    AU.musicBus=AC.createGain();AU.musicBus.gain.value=0.42;
+    AU.musicBus.connect(AU.master);
+    AU.sfxBus=AC.createGain();AU.sfxBus.gain.value=0.9;
+    AU.sfxBus.connect(AU.master);
+    var lp=AC.createBiquadFilter();lp.type='lowpass';
+    lp.frequency.value=900;lp.Q.value=2.5;
+    var ws=makeDistortion();
+    AU.riffBus=AC.createGain();AU.riffBus.gain.value=0.8;
+    AU.riffBus.connect(ws);ws.connect(lp);lp.connect(AU.musicBus);
+    var delay=AC.createDelay(1);delay.delayTime.value=0.32;
+    var fb=AC.createGain();fb.gain.value=0.42;
+    var wet=AC.createGain();wet.gain.value=0.5;
+    AU.delaySend=AC.createGain();AU.delaySend.gain.value=1;
+    AU.delaySend.connect(delay);delay.connect(fb);fb.connect(delay);
+    delay.connect(wet);wet.connect(AU.musicBus);
+    var len=Math.floor(AC.sampleRate||44100);
+    AU.noiseBuf=AC.createBuffer(1,len,AC.sampleRate||44100);
+    var data=AU.noiseBuf.getChannelData(0),seed=22222;
+    for(var i=0;i<len;i++){seed=(seed*1103515245+12345)&0x7fffffff;
+      data[i]=(seed/0x40000000-1)*0.9;}
+    AU.nextT=AC.currentTime+0.06;AU.step=0;AU.bar=0;
+    AU.ready=true;
+    if(!AU.manual&&!AU.timer&&typeof setInterval!=='undefined')
+      AU.timer=setInterval(musicTick,25);
+    return true;
+  }catch(e){AC=null;AU.ready=false;return false;}
+}
 function initAudio(){
-  if(AC){if(AC.resume)AC.resume();return;}
+  if(AC&&AU.ready){if(AC.resume)AC.resume();return;}
   try{
     var Ctor=window.AudioContext||window.webkitAudioContext;
-    if(Ctor)AC=new Ctor();
+    if(Ctor)initAudioWith(new Ctor(),false);
   }catch(e){AC=null;}
 }
-function beep(f0,f1,dur,type,vol){
-  if(!AC||G.muted)return;
-  try{
-    var t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
-    o.type=type||'square';
-    o.frequency.setValueAtTime(f0,t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(30,f1),t+dur);
-    g.gain.setValueAtTime(vol||0.06,t);
-    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
-    o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+dur+0.02);
-  }catch(e){}
+function applyMute(){
+  if(AU.master)AU.master.gain.value=G.muted?0:0.9;
 }
-function sfx(name){
-  if(name==='shoot')beep(220,40,0.16,'sawtooth',0.09);
-  else if(name==='hit')beep(420,180,0.08,'square',0.06);
-  else if(name==='kill'){beep(160,38,0.3,'sawtooth',0.08);}
-  else if(name==='pickup'){beep(392,392,0.1,'square',0.06);
-    setTimeout(function(){beep(587,587,0.14,'square',0.06);},80);}
-  else if(name==='heal'){beep(330,660,0.16,'sine',0.07);}
-  else if(name==='hurt')beep(110,45,0.2,'sawtooth',0.09);
-  else if(name==='lava')beep(90,50,0.09,'sawtooth',0.05);
-  else if(name==='windup')beep(180,520,0.32,'sine',0.035);
-  else if(name==='throw')beep(520,140,0.22,'sawtooth',0.055);
-  else if(name==='sniper')beep(880,240,0.18,'square',0.05);
-  else if(name==='crit'){beep(1200,300,0.22,'square',0.09);
-    setTimeout(function(){beep(180,60,0.25,'sawtooth',0.08);},60);}
-  else if(name==='clang')beep(1400,900,0.09,'square',0.05);
-  else if(name==='mortar')beep(300,900,0.5,'sine',0.04);
-  else if(name==='lunge')beep(140,60,0.16,'sawtooth',0.07);
-  else if(name==='reload')beep(140,90,0.12,'square',0.05);
-  else if(name==='jump')beep(140,90,0.1,'sine',0.04);
-  else if(name==='jump2')beep(240,430,0.12,'sine',0.05);
-  else if(name==='dash')beep(900,180,0.18,'sawtooth',0.04);
-  else if(name==='dashReady')beep(660,880,0.07,'sine',0.03);
-  else if(name==='spawn'){beep(70,340,0.45,'sawtooth',0.06);
-    setTimeout(function(){beep(110,55,0.3,'square',0.05);},120);}
-  else if(name==='win'){[196,262,392,523].forEach(function(f,i){
-    setTimeout(function(){beep(f,f,0.2,'sawtooth',0.05);},i*140);});}
-  else if(name==='lose')beep(160,30,0.7,'sawtooth',0.08);
-  else if(name==='thunder'){beep(58,30,0.9,'sine',0.055);
-    setTimeout(function(){beep(44,26,0.8,'sine',0.04);},180);}
+function destFor(o){
+  var dest=o.bus==='music'?AU.musicBus:(o.bus==='riff'?AU.riffBus:AU.sfxBus);
+  if(o.pan&&AC.createStereoPanner){
+    var p=AC.createStereoPanner();p.pan.value=clamp(o.pan,-1,1);
+    p.connect(dest);AU.nodes++;return p;
+  }
+  return dest;
+}
+function tone(o){
+  if(!AC||!AU.ready||G.muted)return false;
+  var t=o.when!==undefined?o.when:AC.currentTime;
+  var prio=o.prio===undefined?1:o.prio;
+  if(!voiceOk(prio,t))return false;
+  try{
+    var osc=AC.createOscillator(),g=AC.createGain();
+    osc.type=o.type||'sine';
+    if(o.detune)osc.detune.value=o.detune;
+    osc.frequency.setValueAtTime(Math.max(20,o.f0),t);
+    if(o.f1)osc.frequency.exponentialRampToValueAtTime(
+      Math.max(20,o.f1),t+o.dur);
+    var vol=(o.vol||0.1)*(o.gain===undefined?1:o.gain);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol),
+      t+(o.attack||0.004));
+    g.gain.exponentialRampToValueAtTime(0.0001,t+o.dur);
+    var node=osc;
+    if(o.filter){
+      var f=AC.createBiquadFilter();f.type=o.filter;
+      f.frequency.value=o.ff||1200;f.Q.value=o.q||0.8;
+      osc.connect(f);node=f;AU.nodes++;
+    }
+    node.connect(g);g.connect(destFor(o));
+    if(o.delay)g.connect(AU.delaySend);
+    osc.start(t);osc.stop(t+o.dur+0.03);
+    AU.nodes+=2;regVoice(t+o.dur,prio);return true;
+  }catch(e){return false;}
+}
+function noiseHit(o){
+  if(!AC||!AU.ready||G.muted)return false;
+  var t=o.when!==undefined?o.when:AC.currentTime;
+  var prio=o.prio===undefined?1:o.prio;
+  if(!voiceOk(prio,t))return false;
+  try{
+    var src=AC.createBufferSource();src.buffer=AU.noiseBuf;src.loop=true;
+    var f=AC.createBiquadFilter();f.type=o.filter||'bandpass';
+    f.frequency.setValueAtTime(o.f0||1200,t);
+    if(o.f1)f.frequency.exponentialRampToValueAtTime(o.f1,t+o.dur);
+    f.Q.value=o.q||0.9;
+    var g=AC.createGain();
+    var vol=(o.vol||0.1)*(o.gain===undefined?1:o.gain);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002,vol),
+      t+(o.attack||0.003));
+    g.gain.exponentialRampToValueAtTime(0.0001,t+o.dur);
+    src.connect(f);f.connect(g);g.connect(destFor(o));
+    if(o.delay)g.connect(AU.delaySend);
+    src.start(t);src.stop(t+o.dur+0.03);
+    AU.nodes+=3;regVoice(t+o.dur,prio);return true;
+  }catch(e){return false;}
+}
+function addHeat(n){AU.heat=clamp(AU.heat+n,0,0.45);}
+function duckMusic(){AU.duck=0.5;}
+function sfx(name,x,z){
+  AU.sfxCount[name]=(AU.sfxCount[name]||0)+1;
+  AU.lastSfx[name]=AC?AC.currentTime:0;
+  if(!AC||!AU.ready||G.muted)return;
+  var pg=audioPanGain(x,z),pan=pg.pan,gain=pg.gain;
+  var t=AC.currentTime,r=0.94+Math.random()*0.12;
+  function T(f0,f1,dur,type,vol,extra){
+    var o={f0:f0,f1:f1,dur:dur,type:type,vol:vol,pan:pan,gain:gain};
+    if(extra)for(var k in extra)o[k]=extra[k];
+    return tone(o);
+  }
+  function N(dur,vol,f0,f1,filter,extra){
+    var o={dur:dur,vol:vol,f0:f0,f1:f1,filter:filter,pan:pan,gain:gain};
+    if(extra)for(var k in extra)o[k]=extra[k];
+    return noiseHit(o);
+  }
+  if(name==='shoot'){
+    N(0.11,0.5,3200*r,700,'highpass',{prio:2});
+    T(150*r,42,0.16,'sine',0.55,{prio:2});
+    T(2400*r,1800,0.05,'square',0.06,{filter:'bandpass',ff:2400});
+  }else if(name==='dry'){
+    N(0.04,0.22,2600,1800,'bandpass',{q:6,prio:2});
+  }else if(name==='reload'){
+    [0,0.42,0.92,1.28].forEach(function(off,i){
+      N(0.05,0.2,1500+i*350,900,'bandpass',
+        {when:t+off,q:5,prio:1});
+      T(220+i*60,140,0.05,'square',0.05,{when:t+off});
+    });
+  }else if(name==='hit'){
+    T(190,80,0.16,'sawtooth',0.2,{detune:-18,filter:'lowpass',ff:700});
+    T(205,86,0.16,'sawtooth',0.14,{detune:16,filter:'lowpass',ff:650});
+    N(0.05,0.12,900,500,'bandpass');
+  }else if(name==='kill'||name==='miniKill'){
+    var hi=name==='miniKill'?2.1:1;
+    T(170*hi,38,0.42,'sawtooth',0.3,{filter:'lowpass',ff:800,prio:2});
+    T(90*hi,30,0.5,'sine',0.4,{prio:2});
+    N(0.3,0.28,1400,180,'lowpass',{prio:2});
+  }else if(name==='splitter'){
+    N(0.22,0.4,500,90,'lowpass',{q:2,prio:2});
+    T(300,55,0.28,'sine',0.35,{prio:2});
+    N(0.12,0.2,1800,700,'bandpass',{when:t+0.05});
+  }else if(name==='clang'){
+    [1560,2210,3130].forEach(function(f,i){
+      T(f*r,f*0.98,0.34-i*0.07,'square',0.1-i*0.02,
+        {filter:'bandpass',ff:f,q:9,prio:2});});
+    N(0.05,0.18,4200,3000,'highpass');
+  }else if(name==='hurt'||name==='crit'||name==='melee'){
+    var big=name==='crit';
+    T(big?130:105,38,big?0.4:0.24,'sine',big?0.65:0.45,{prio:3});
+    N(big?0.3:0.16,big?0.4:0.25,700,160,'lowpass',{prio:3});
+    if(big){N(0.35,0.22,5200,2600,'highpass',{prio:3});
+      T(880,220,0.3,'square',0.12,{prio:3});}
+    duckMusic();
+  }else if(name==='lava'){
+    N(0.12,0.14,900,300,'bandpass',{q:1.4});
+    T(95,55,0.1,'sawtooth',0.08);
+  }else if(name==='windup'){
+    T(150,430,0.34,'sawtooth',0.07,{filter:'bandpass',ff:600,q:3});
+    N(0.3,0.05,600,1600,'bandpass',{q:2});
+  }else if(name==='throw'||name==='sniper'){
+    var sn=name==='sniper';
+    N(sn?0.18:0.26,0.22,sn?2600:1500,350,'bandpass',{q:1.6});
+    T(sn?720:420,120,0.22,'sawtooth',0.08,{filter:'lowpass',ff:1100});
+  }else if(name==='mortar'){
+    T(95,42,0.3,'sine',0.45,{prio:2});
+    N(0.18,0.3,800,200,'lowpass',{prio:2});
+    T(420,1250,0.75,'sine',0.055,{when:t+0.08});
+  }else if(name==='whistle'){
+    T(1350,620,0.42,'sine',0.07,{prio:2});
+  }else if(name==='crackle'){
+    N(0.09,0.1,2800,1500,'highpass',{prio:0});
+  }else if(name==='lunge'){
+    N(0.2,0.24,500,1900,'bandpass',{q:1.8});
+    T(140,70,0.18,'sawtooth',0.12,{filter:'lowpass',ff:600});
+  }else if(name==='dash'){
+    N(0.26,0.3,500,3200,'bandpass',{q:1.2,prio:2});
+    T(300,90,0.2,'sine',0.12);
+  }else if(name==='dashReady'){
+    T(660,990,0.09,'sine',0.08);
+  }else if(name==='jump'||name==='jump2'){
+    var j2=name==='jump2';
+    N(0.16,0.12,j2?900:600,j2?2200:1300,'bandpass',{q:1.4});
+    if(j2)T(520,780,0.12,'sine',0.05);
+  }else if(name==='land'){
+    var lv=clamp((x||3)/9,0.25,1);
+    T(85,40,0.18,'sine',0.32*lv);N(0.12,0.16*lv,500,150,'lowpass');
+  }else if(name==='step'){
+    AU.stepSide*=-1;
+    noiseHit({dur:0.055,vol:0.045,f0:650+Math.random()*250,f1:300,
+      filter:'lowpass',pan:AU.stepSide*0.18,prio:0});
+  }else if(name==='heal'){
+    [523,659,784].forEach(function(f,i){
+      T(f,f,0.22,'sine',0.11,{when:t+i*0.07,delay:true});});
+  }else if(name==='vial'){
+    T(300,150,0.16,'sine',0.16);
+    [440,660].forEach(function(f,i){
+      T(f,f,0.2,'triangle',0.1,{when:t+0.1+i*0.08,delay:true});});
+  }else if(name==='pickup'||name==='shard'){
+    N(0.65,0.2,400,4200,'bandpass',{q:2,prio:3,attack:0.3});
+    [220,261.6,329.6,440].forEach(function(f,i){
+      T(f,f*1.005,0.85,'sawtooth',0.07,
+        {when:t+0.32,detune:(i-1.5)*7,filter:'lowpass',ff:1400,
+         delay:true,prio:3});});
+    T(55,36,0.8,'sine',0.55,{when:t+0.32,prio:3});
+    duckMusic();addHeat(0.3);
+  }else if(name==='spawn'){
+    N(0.7,0.24,300,3600,'bandpass',{q:1.6,attack:0.45,prio:2});
+    T(62,40,0.7,'sine',0.45,{when:t+0.4,prio:2});
+    addHeat(0.35);
+  }else if(name==='thunder'){
+    N(0.16,0.4,5200,900,'highpass',{prio:2});
+    N(1.5,0.5,420,60,'lowpass',{attack:0.05,prio:2});
+    T(52,28,1.4,'sine',0.4,{prio:2});
+  }else if(name==='start'){
+    T(55,32,0.9,'sine',0.6,{prio:3});
+    N(0.5,0.25,2400,300,'lowpass',{prio:2});
+    [110,164.8,220].forEach(function(f){
+      T(f,f,0.7,'sawtooth',0.06,{filter:'lowpass',ff:900,delay:true});});
+  }else if(name==='win'){
+    [220,261.6,329.6,440,659.3].forEach(function(f,i){
+      T(f,f,0.55,'sawtooth',0.09,
+        {when:t+i*0.13,filter:'lowpass',ff:1600,delay:true,prio:3});});
+    T(55,55,1.1,'sine',0.4,{prio:3});
+  }else if(name==='lose'){
+    [196,185,164.8,110].forEach(function(f,i){
+      T(f,f*0.94,0.6,'sawtooth',0.11,
+        {when:t+i*0.22,filter:'lowpass',ff:800,delay:true,prio:3});});
+    T(49,24,1.5,'sine',0.5,{prio:3});
+  }else if(name==='ui'){
+    N(0.04,0.14,2400,1700,'bandpass',{q:5});
+  }
+}
+/* music sequencer: 140 BPM, 16th grid, 100ms lookahead */
+function alertCount(){
+  var n=0;
+  enemies.forEach(function(e){
+    if(e.alive&&(e.state==='chase'||e.state==='strafe'||
+      e.state==='windup'||e.state==='lunge'||e.state==='alert'))n++;
+  });
+  return n;
+}
+function musicTarget(){
+  if(G.mode==='menu')return 0.08;
+  if(G.mode!=='playing')return 0.05;
+  var v=0.16+Math.min(0.5,alertCount()*0.085)+
+    Math.min(0.18,fireballs.length*0.035)+AU.heat;
+  if(G.health<30)v+=0.14;
+  return clamp(v,0,1);
+}
+function updateMusic(dt){
+  AU.heat=Math.max(0,AU.heat-dt*0.07);
+  AU.duck=Math.min(1,AU.duck+dt*1.4);
+  AU.target=musicTarget();
+  var rate=AU.target>AU.intensity?0.85:0.22;
+  AU.intensity+=clamp(AU.target-AU.intensity,-rate*dt,rate*dt);
+  if(AU.musicBus)
+    AU.musicBus.gain.value=(musicOn()?0.42:0)*AU.duck;
+}
+function noteLog(kind,step,when){
+  AU.notes.push({kind:kind,step:step,bar:AU.bar,when:when});
+  if(AU.notes.length>512)AU.notes.splice(0,AU.notes.length-512);
+}
+function kick(when,vol){
+  tone({f0:150,f1:42,dur:0.22,type:'sine',vol:vol,bus:'music',
+    when:when,prio:2});
+  noiseHit({dur:0.04,vol:vol*0.35,f0:3500,f1:1500,filter:'highpass',
+    bus:'music',when:when,prio:1});
+  noteLog('kick',AU.step,when);
+}
+function snare(when,vol){
+  noiseHit({dur:0.16,vol:vol,f0:1900,f1:900,filter:'bandpass',
+    bus:'music',when:when,prio:2});
+  tone({f0:190,f1:120,dur:0.09,type:'triangle',vol:vol*0.5,
+    bus:'music',when:when});
+  noteLog('snare',AU.step,when);
+}
+function hat(when,vol,open){
+  noiseHit({dur:open?0.14:0.045,vol:vol,f0:7500,f1:6000,
+    filter:'highpass',bus:'music',when:when,prio:0});
+  noteLog('hat',AU.step,when);
+}
+function riffNote(semi,when,vol){
+  var f=AU.root*Math.pow(2,semi/12);
+  [0,-9,7].forEach(function(det){
+    tone({f0:f,f1:f*0.985,dur:0.13,type:det?'square':'sawtooth',
+      vol:vol*(det?0.4:0.75),bus:'riff',when:when,detune:det,prio:1});
+  });
+  noteLog('riff',AU.step,when);
+}
+function scheduleStep(step,when){
+  if(step%16===0)AU.layerI=AU.intensity; /* bar-quantised layers */
+  var I=AU.layerI,s=step%16,bar=AU.bar;
+  var drum=clamp((I-0.28)/0.3,0,1),riff=clamp((I-0.5)/0.32,0,1);
+  var peak=clamp((I-0.82)/0.18,0,1);
+  /* quiet layer always present */
+  if(s===0){
+    [0,7].forEach(function(semi){
+      var f=AU.root*Math.pow(2,semi/12);
+      tone({f0:f,f1:f,dur:1.9,type:'sawtooth',vol:0.075,
+        bus:'music',when:when,detune:-6,filter:'lowpass',ff:320});
+      tone({f0:f,f1:f,dur:1.9,type:'sine',vol:0.09,
+        bus:'music',when:when,detune:5});
+    });
+    noteLog('drone',s,when);
+    if(bar%4===2){
+      tone({f0:1244,f1:1180,dur:1.1,type:'square',vol:0.025,
+        bus:'music',when:when,delay:true,
+        filter:'bandpass',ff:1244,q:12});
+      noteLog('metal',s,when);
+    }
+  }
+  if(I<0.45&&(s===0||s===7))kick(when,0.16*(1-I)); /* heartbeat */
+  var pluckSteps={3:12,6:10,11:7,14:3};
+  if(I<0.62&&pluckSteps[s]!==undefined&&((bar+s)%3!==0)){
+    var pf=AU.root*4*Math.pow(2,pluckSteps[s]/12);
+    tone({f0:pf,f1:pf,dur:0.5,type:'triangle',vol:0.075,
+      bus:'music',when:when,delay:true});
+    noteLog('pluck',s,when);
+  }
+  if(drum>0){
+    if(s%4===0)kick(when,0.34*drum+0.1);
+    if(peak>0&&(s===14||s===15))kick(when,0.3*peak); /* double kick */
+    if(s===4||s===12)snare(when,0.26*drum+0.05);
+    if(s%2===0)hat(when,0.07*drum+0.015,s===14);
+    if(peak>0&&s%2===1)hat(when,0.05*peak,false);
+  }
+  if(riff>0){
+    var pat=[0,0,-1,0,3,-1,0,0,0,-1,6,5,3,-1,1,0];
+    var shift=[0,0,3,1][bar%4];
+    var semi=pat[s];
+    if(semi>=0&&!(s>7&&shift===3&&semi===0))
+      riffNote(semi+(s>=12?shift:0),when,0.17*riff+0.03);
+    if(peak>0&&(s===0||s===10)){
+      [6,7,13].forEach(function(n){
+        tone({f0:AU.root*4*Math.pow(2,n/12),dur:0.28,type:'sawtooth',
+          vol:0.05*peak,bus:'riff',when:when});});
+      noteLog('stab',s,when);
+    }
+  }
+}
+function musicTick(){
+  if(!AC||!AU.ready||!musicOn()||G.muted){
+    if(AC)AU.nextT=Math.max(AU.nextT,AC.currentTime+0.05);
+    return;
+  }
+  var stepDur=60/AU.bpm/4;
+  if(AU.nextT<AC.currentTime-0.2)AU.nextT=AC.currentTime+0.05;
+  while(AU.nextT<AC.currentTime+0.12){
+    scheduleStep(AU.step,AU.nextT);
+    AU.step++;
+    if(AU.step%16===0)AU.bar++;
+    AU.nextT+=stepDur;
+  }
+  pruneVoices(AC.currentTime);
 }
 /* periodic lightning: double/triple flicker, thunder a beat later.
    Always on, not a shader option. Flash capped below full white. */
@@ -875,7 +1231,7 @@ function startReload(){
 }
 function fire(){
   if(G.mode!=='playing'||G.fireT>0||G.reloadT>0)return;
-  if(G.ammo<=0){startReload();return;}
+  if(G.ammo<=0){sfx('dry');startReload();return;}
   G.ammo--;G.fireT=0.16;G.recoil=1;G.muzzle=0.055;
   sfx('shoot');
   alertBrutes(player.x,player.z,36); /* gunfire is loud */
@@ -900,7 +1256,7 @@ function fire(){
     var facing=Math.atan2(Math.sin(toPlayer-best.yaw),
       Math.cos(toPlayer-best.yaw));
     if(Math.abs(facing)<1.05){
-      best.flash=0.08;G.hitmark=0.1;sfx('clang');
+      best.flash=0.08;G.hitmark=0.1;sfx('clang',best.x,best.z);addHeat(0.05);
       alertEnemy(best,player.x,player.z);
       spawnParticles(best.x,heightAt(best.x,best.z)+1.5,best.z,15,10,5);
       if(G.ammo<=0)startReload();
@@ -917,7 +1273,9 @@ function fire(){
     var by=heightAt(best.x,best.z)+1.3;
     spawnParticles(best.x,by,best.z,1,8,4);
     if(best.hp<=0){
-      best.alive=false;G.kills++;sfx('kill');
+      best.alive=false;G.kills++;addHeat(0.12);
+      sfx(best.elite==='splitter'?'splitter':
+        (best.mini?'miniKill':'kill'),best.x,best.z);
       if(best.shard&&rollRespawn())
         pendingRespawns.push({t:20,elite:best.elite||''});
       if(best.elite==='splitter'){
@@ -931,7 +1289,7 @@ function fire(){
       spawnParticles(best.x,by,best.z,1,10,5);
       if(best.elite!=='splitter')
         showToast(best.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
-    }else sfx('hit');
+    }else{sfx('hit',best.x,best.z);addHeat(0.06);}
   }else{
     /* terrain impact puff along the shot line */
     var fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
@@ -947,7 +1305,8 @@ function fire(){
 function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
   if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
-  G.health-=n;G.hurt=0.45;if(!quiet)sfx('hurt');
+  G.health-=n;G.hurt=0.45;addHeat(0.18);
+  if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
     syncNewValleyBtn();
     if(document.exitPointerLock)document.exitPointerLock();}
@@ -1329,7 +1688,7 @@ function throwFireballs(e){
     fb.mortar=true;fb.grav=grav;fb.tx=tx;fb.tz=tz;fb.life=T+1;
     e.throwCount++;
     e.throwCool=(e.throwBase*1.9)/((e.speedMul||1))*escCoolMul();
-    sfx('mortar');
+    sfx('mortar',sx,sz);
     spawnParticles(sx,sy,sz,14,6,2);
     return;
   }
@@ -1346,7 +1705,7 @@ function throwFireballs(e){
   var eliteCool=e.elite==='shield'?1.1:1;
   e.throwCool=(e.throwBase+((e.throwCount*37+e.id*13)%5)*0.09)/
     (e.speedMul||1)*escCoolMul()*eliteCool; /* mutation + escalation fire rate */
-  sfx(sniper?'sniper':'throw');
+  sfx(sniper?'sniper':'throw',sx,sz);
   spawnParticles(sx,sy,sz,14,6,2);
 }
 function updateFireballs(dt){
@@ -1361,6 +1720,15 @@ function updateFireballs(dt){
         life:f.mul>1.4?0.45:0.32,col:f.sniper?15:14});
     }
     if(f.grav)f.vy-=f.grav*dt; /* mortar arc */
+    f.crackleT=(f.crackleT||0)-dt;
+    if(f.crackleT<=0){
+      f.crackleT=0.16;
+      var fdx=f.x-player.x,fdz=f.z-player.z;
+      if(fdx*fdx+fdz*fdz<324)sfx('crackle',f.x,f.z);
+      if(f.mortar&&f.vy<0&&!f.whistled&&fdx*fdx+fdz*fdz<900){
+        f.whistled=true;sfx('whistle',f.x,f.z);
+      }
+    }
     var speed=Math.sqrt(f.vx*f.vx+f.vy*f.vy+f.vz*f.vz);
     var steps=Math.max(1,Math.ceil(speed*dt/0.45));
     var dead=f.life<=0;
@@ -1556,7 +1924,7 @@ function updateEnemies(dt,eyeY){
           var lungeV=e.mini?16:13*e.speedMul*escSpeedMul();
           e.vx=dx/ld*lungeV;e.vz=dz/ld*lungeV;
           e.state='lunge';e.stateT=0.3;e.lungeHit=false;
-          e.cool=e.mini?0.8:1.15;sfx('lunge');
+          e.cool=e.mini?0.8:1.15;sfx('lunge',e.x,e.z);
         }
         e.windupKind='';
       }
@@ -1564,6 +1932,7 @@ function updateEnemies(dt,eyeY){
       e.stateT-=dt;
       if(!e.lungeHit&&dist<2.05){
         e.lungeHit=true;
+        sfx('melee',e.x,e.z);
         damagePlayer(e.mini?5:9);
         player.x+=dx/Math.max(0.4,dist)*(e.mini?0.4:0.7);
         player.z+=dz/Math.max(0.4,dist)*(e.mini?0.4:0.7);
@@ -1618,7 +1987,7 @@ function updateEnemies(dt,eyeY){
       faceToward(e,player.x,player.z,6,dt);
       if(dist<=4.2&&e.cool<=0&&miniTokenCount()<2){
         e.state='windup';e.windupKind='lunge';e.stateT=0.3;
-        sfx('windup');
+        sfx('windup',e.x,e.z);
       }else{
         steerTo(e,player.x,player.z,e.speed,dt,
           dist>7||directBlocked(e,player.x,player.z));
@@ -1633,7 +2002,7 @@ function updateEnemies(dt,eyeY){
            e.throwCool<=0){
           e.state='windup';e.windupKind='fire';e.throwKind='mortar';
           e.stateT=Math.max(0.35,0.55/(e.speedMul||1));
-          sfx('windup');
+          sfx('windup',e.x,e.z);
         }else if(e.elite==='mortar'&&dist<13){
           /* mortar keeps its distance, backs away from melee range */
           steerTo(e,e.x-dx,e.z-dz,e.speed,dt,
@@ -1642,14 +2011,14 @@ function updateEnemies(dt,eyeY){
           faceToward(e,player.x,player.z,4.5,dt);
         }else if(see&&canAttack&&dist<=5.6&&e.cool<=0){
           e.state='windup';e.windupKind='lunge';e.stateT=Math.max(0.25,0.4/e.speedMul);
-          sfx('windup');
+          sfx('windup',e.x,e.z);
         }else if(see&&canAttack&&dist>=6.5&&dist<=25&&e.throwCool<=0){
           e.state='windup';e.windupKind='fire';
           e.throwKind=pickThrowKind(e,dist);
           e.stateT=e.throwKind==='sniper'?
             Math.max(0.4,0.6/e.speedMul):
             Math.max(0.25,(0.35+((e.id*29)%3)*0.05)/e.speedMul);
-          sfx('windup');
+          sfx('windup',e.x,e.z);
         }else if(dist>21){
           steerTo(e,player.x,player.z,e.speed,dt,
             !see||directBlocked(e,player.x,player.z));
@@ -1685,6 +2054,7 @@ function updateEnemies(dt,eyeY){
 
 function update(dt){
   G.time+=dt;G.tick++;
+  updateMusic(dt);
   var prevPX=player.x,prevPZ=player.z;
   updateLightning(dt);
   if(G.shock<2)G.shock+=dt;
@@ -1729,6 +2099,9 @@ function update(dt){
     if(aheadH>groundH)speed*=clamp(1-(aheadH-groundH)*0.45,0.35,1);
     mx=(fx*fwd+rx*str)*speed*dt;mz=(fz*fwd+rz*str)*speed*dt;
     G.bob+=dt*speed*1.15;
+    if(player.grounded&&Math.floor(G.bob/Math.PI)!==AU.stepPhase){
+      AU.stepPhase=Math.floor(G.bob/Math.PI);sfx('step');
+    }
   }
   /* jump: higher, plus a slight launch forwards. Apex about 1.82
      units (was 1.21), launch 3.6 u/s mostly facing, blended with
@@ -1791,7 +2164,9 @@ function update(dt){
   if(!player.grounded||player.yOff>0){
     player.vy-=(player.dashT>0?6:18.5)*dt; /* air dash carries */
     player.yOff+=player.vy*dt;
-    if(player.yOff<=0){player.yOff=0;player.vy=0;player.grounded=true;
+    if(player.yOff<=0){
+      if(!player.grounded&&player.vy<-3)sfx('land',-player.vy);
+      player.yOff=0;player.vy=0;player.grounded=true;
       player.airJumps=0;}
   }
   /* lava burns 3 HP per second while your feet are in it */
@@ -1816,7 +2191,7 @@ function update(dt){
     if(c.taken)return;
     var dx=c.x-player.x,dz=c.z-player.z;
     if(dx*dx+dz*dz<2.9){
-      c.taken=true;G.got++;G.shock=0;sfx('pickup');
+      c.taken=true;G.got++;G.shock=0;sfx('shard');
       applyEscalation(); /* living brutes scale with the tier */
       G.health=Math.min(200,G.health+20); /* overheal cap 200 */
       spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
@@ -1841,10 +2216,10 @@ function update(dt){
 /* health lives on enemies: brute orbs +6, valley vials +25,
    shards +20. Overheal cap 200, decays to 100 at 6 HP/s.
    Only a full 200 leaves pickups where they are. */
-function healPlayer(amount,label){
+function healPlayer(amount,label,kind){
   if(G.health>=200)return false;
   G.health=Math.min(200,G.health+amount);
-  sfx('heal');
+  sfx(kind||'heal');
   showToast(label);
   spawnParticles(player.x,heightAt(player.x,player.z)+1.2,player.z,15,10,3);
   return true;
@@ -1865,7 +2240,7 @@ function updateHealth(dt){
       return;
     }
     var dx=h.x-player.x,dz=h.z-player.z;
-    if(dx*dx+dz*dz<2.9&&healPlayer(h.amount,'+25 HP')){
+    if(dx*dx+dz*dz<2.9&&healPlayer(h.amount,'+25 HP','vial')){
       h.active=false;h.respawnT=60; /* scarce: slow vial return */
     }
   });
@@ -2336,7 +2711,7 @@ function computeLayouts(){
   var mBoxes=[],short=H<160;
   var panelW=Math.min(W-12,300),panelX=Math.round((W-panelW)/2);
   var med=H<230;
-  var titleScale=fitScale('CRYSTAL VALE',panelW-16,
+  var titleScale=fitScale('SHARDS OF SHEOL',panelW-16,
     short?2:(W<210?2:(med?3:4)));
   var subScale=fitScale('FIND 10 BLOOD SHARDS',panelW-16,short?1:2);
   var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
@@ -2373,8 +2748,8 @@ function computeLayouts(){
   M.newY=y-4+gap;
   layBox(mBoxes,'menupanel',M.panelX,M.panelY,panelW,M.panelH);
   layBox(mBoxes,'menuicon',M.iconX,M.iconY,iconW,iconH);
-  layBox(mBoxes,'menutitle',W/2-textW('CRYSTAL VALE',titleScale)/2,
-    M.titleY,textW('CRYSTAL VALE',titleScale),5*titleScale);
+  layBox(mBoxes,'menutitle',W/2-textW('SHARDS OF SHEOL',titleScale)/2,
+    M.titleY,textW('SHARDS OF SHEOL',titleScale),5*titleScale);
   layBox(mBoxes,'menusub',W/2-textW('FIND 10 BLOOD SHARDS',subScale)/2,
     M.subY,textW('FIND 10 BLOOD SHARDS',subScale),5*subScale);
   layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',1)/2,
@@ -2543,7 +2918,7 @@ function drawMenu(){
   rect(M.panelX,M.panelY,M.panelW,2,1);
   rect(M.panelX,M.panelY+M.panelH-2,M.panelW,2,1);
   drawSpriteFlat(CRYSTAL_SPR,M.iconX,M.iconY,M.iconScale);
-  drawText(W/2,M.titleY,'CRYSTAL VALE',M.titleScale,14,'c');
+  drawText(W/2,M.titleY,'SHARDS OF SHEOL',M.titleScale,14,'c');
   rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2,1);
   drawText(W/2,M.subY,'FIND 10 BLOOD SHARDS',M.subScale,14,'c');
   drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',1,3,'c');
@@ -2564,13 +2939,14 @@ function drawMenu(){
    Any GL failure falls back to plain canvas, never blank.
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
-var SET={post:true,living:true,portal:true};
-var SETTINGS_KEY='crystalValeShaders2';
+var SET={post:true,living:true,portal:true,music:true};
+var SETTINGS_KEY='crystalValeShaders3';
 var settingsOpen=false,shaderClock=0;
 var gl=null,glProg=null,glTex=null,glUni={},glState='off',glShown=false;
 var setEls={post:document.getElementById('setPost'),
   living:document.getElementById('setLiving'),
-  portal:document.getElementById('setPortal')};
+  portal:document.getElementById('setPortal'),
+  music:document.getElementById('setMusic')};
 var gearEl=document.getElementById('gearBtn');
 var panelEl=document.getElementById('settingsPanel');
 var noteEl=document.getElementById('shaderNote');
@@ -2580,11 +2956,14 @@ function shadersActive(){return anyShaderOn()&&glState==='ready';}
 function loadSettings(){
   try{
     var raw=window.localStorage&&window.localStorage.getItem(SETTINGS_KEY);
+    if(!raw&&window.localStorage)
+      raw=window.localStorage.getItem('crystalValeShaders2');
     if(raw){
       var parsed=JSON.parse(raw);
       SET.post=parsed.post!==false;
       SET.living=parsed.living!==false;
       SET.portal=parsed.portal!==false;
+      SET.music=parsed.music!==false;
     }
   }catch(e){}
 }
@@ -2596,8 +2975,9 @@ function saveSettings(){
 }
 function syncSettingsUI(){
   var unavailable=glState==='unavailable';
-  ['post','living','portal'].forEach(function(k){
-    if(setEls[k]){setEls[k].checked=SET[k];setEls[k].disabled=unavailable;}
+  ['post','living','portal','music'].forEach(function(k){
+    if(setEls[k]){setEls[k].checked=SET[k];
+      setEls[k].disabled=unavailable&&k!=='music';}
   });
   if(noteEl)noteEl.style.display=unavailable?'block':'none';
   if(panelEl&&panelEl.classList){
@@ -2609,7 +2989,10 @@ function setSetting(key,val){
   if(!(key in SET))return false;
   SET[key]=!!val;
   saveSettings();
-  if(anyShaderOn())initGL();
+  sfx('ui');
+  if(key!=='music'&&anyShaderOn())initGL();
+  if(key==='music'&&AU.musicBus)
+    AU.musicBus.gain.value=SET.music?0.42*AU.duck:0;
   syncSettingsUI();
   return true;
 }
@@ -2815,7 +3198,7 @@ function presentFrame(){
     hudCtx.putImageData(hudImg,0,0);
   }
 }
-['post','living','portal'].forEach(function(key){
+['post','living','portal','music'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('change',function(){
     setSetting(key,!!setEls[key].checked);
   });
@@ -2865,7 +3248,8 @@ window.addEventListener('keydown',function(ev){
   if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0)ev.preventDefault();
   if(k==='n'&&G.mode!=='playing'){newValley();return;}
   if(k==='r')startReload();
-  if(k==='m'){G.muted=!G.muted;showToast(G.muted?'SOUND OFF':'SOUND ON');}
+  if(k==='m'){G.muted=!G.muted;applyMute();
+    showToast(G.muted?'SOUND OFF':'SOUND ON');}
   if((k==='enter'||k===' ')&&G.mode!=='playing')startGame();
 });
 window.addEventListener('keyup',function(ev){keys[ev.key.toLowerCase()]=false;});
@@ -3052,11 +3436,24 @@ window.CrystalVale={
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
   settings:function(){return {post:SET.post,living:SET.living,
-    portal:SET.portal,open:settingsOpen,paused:G.paused,
+    portal:SET.portal,music:SET.music,open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},
   setSetting:setSetting,openSettings:openSettings,
   closeSettings:closeSettings,
   shaderSource:function(){return {vertex:VERT_SRC,fragment:FRAG_SRC};},
+  sfx:sfx,
+  audio:{init:initAudioWith,tick:musicTick,update:updateMusic,
+    panGain:audioPanGain,state:function(){return {
+      ready:AU.ready,intensity:AU.intensity,target:AU.target,
+      layerI:AU.layerI,heat:AU.heat,voices:AU.voices.length,
+      peak:AU.peak,nodes:AU.nodes,notes:AU.notes.slice(),
+      bpm:AU.bpm,step:AU.step,bar:AU.bar,
+      musicGain:AU.musicBus?AU.musicBus.gain.value:0,
+      masterGain:AU.master?AU.master.gain.value:0,
+      sfxCount:Object.assign({},AU.sfxCount)};},
+    setMuted:function(v){G.muted=!!v;applyMute();},
+    setHeat:function(v){AU.heat=v;},
+    setIntensity:function(v){AU.intensity=v;AU.layerI=v;}},
   state:function(){return {mode:G.mode,health:G.health,ammo:G.ammo,
     got:G.got,kills:G.kills,timer:G.timer,x:player.x,z:player.z,
     yaw:player.yaw,trees:trees.length,enemies:enemies.length,

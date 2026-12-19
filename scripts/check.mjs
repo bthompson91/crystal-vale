@@ -24,7 +24,10 @@ writeFileSync('/tmp/crystal-vale-game.js', src);
 try { execFileSync('node', ['--check', '/tmp/crystal-vale-game.js']); ok(true, 'node --check'); }
 catch (e) { ok(false, 'node --check: ' + e.stderr); }
 ok(!/https?:\/\//.test(html.replace(/<!--[\s\S]*?-->/g, '')), 'no external URLs');
-ok(html.includes('<title>Crystal Vale</title>'), 'title present');
+ok(html.includes('<title>Shards of Sheol</title>') &&
+   html.includes("'SHARDS OF SHEOL'"), 'Shards of Sheol title present');
+ok(!/>Crystal Vale</.test(html) && !html.includes("'CRYSTAL VALE'"),
+   'no user-facing Crystal Vale strings remain');
 ok(!html.includes('\u2014'), 'no em dashes');
 ok(/maximum-scale=1/.test(html) && /user-scalable=no/.test(html) &&
    /viewport-fit=cover/.test(html), 'viewport zoom lock present');
@@ -713,21 +716,22 @@ aiReset();
   ok(maxFlash > 0.5 && maxFlash <= 0.9,
      'flash flickers up but capped below white (' + maxFlash.toFixed(2) + ')');
   ok(CV.G.thunders === thunders0 + 1, 'thunder follows the flash');
-  ok(html.includes("name==='thunder'") && /function beep[\s\S]{0,200}muted/.test(html),
-     'thunder goes through muted-aware beep');
+  ok(html.includes("name==='thunder'") && html.includes('G.muted'),
+     'thunder goes through muted-aware audio');
   CV.G.muted = false; CV.G.flash = 0; CV.G.flashT = 9;
 }
 
 // 2c. shader settings: defaults on, persistence, fallback, source sanity
 ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setLiving"') &&
-   html.includes('type="checkbox" id="setPortal"'),
-   'three shader checkboxes present');
-ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 3,
-   'shader checkboxes default checked in markup');
-ok(html.includes('crystalValeShaders2') &&
-   !html.includes("SETTINGS_KEY='crystalValeShaders'"),
-   'settings storage key bumped to v2, old all-off ignored');
+   html.includes('type="checkbox" id="setPortal"') &&
+   html.includes('type="checkbox" id="setMusic"'),
+   'three shader checkboxes plus soundtrack present');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 4,
+   'settings checkboxes default checked in markup');
+ok(html.includes("SETTINGS_KEY='crystalValeShaders3'") &&
+   html.includes("'crystalValeShaders2'"),
+   'settings key v3, v2 choices migrate, soundtrack defaults on');
 ok(!/compass/i.test(html), 'sky compass removed');
 ok(html.includes('NEW VALLEY') && html.includes('SEED '),
    'new valley control and seed display present');
@@ -816,8 +820,8 @@ function bootFresh(storageData, glMode, search) {
     JSON.stringify({ post: false, living: false, portal: false }) };
   const b = bootFresh(storage, 'ok');
   const s0 = b.CV.settings();
-  ok(s0.post && s0.living && s0.portal && s0.active,
-     'shader settings default all on, old key ignored');
+  ok(s0.post && s0.living && s0.portal && s0.music && s0.active,
+     'settings default all on incl soundtrack, old key ignored');
   ok(b.glCalls() > 0 && s0.glState === 'ready',
      'GL initialises on load with defaults on');
   ok(b.els.setPost.checked && b.els.setLiving.checked &&
@@ -827,8 +831,8 @@ function bootFresh(storageData, glMode, search) {
   b.els.setPost.listeners.change.forEach(fn => fn());
   ok(!b.CV.settings().post && b.CV.settings().active,
      'checkbox turns post FX off, others stay on');
-  ok(JSON.parse(storage.crystalValeShaders2).post === false,
-     'shader choice persisted to v2 localStorage');
+  ok(JSON.parse(storage.crystalValeShaders3).post === false,
+     'shader choice persisted to v3 localStorage');
   b.CV.start(); b.CV.render();
   ok(b.fakeGL.draws > 0 && b.fakeGL.uploads > 0,
      'GL post pass draws and uploads frame');
@@ -1815,6 +1819,138 @@ function bootFresh(storageData, glMode, search) {
     CV.setCritRoll(() => 0.9);
   }
   CV.setLightningRoll(null);
+}
+
+
+// 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
+{
+  const counts = {};
+  function param(v) {
+    return { value: v || 0, setValueAtTime() {},
+      exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {},
+      setTargetAtTime() {} };
+  }
+  function node(kind) {
+    counts[kind] = (counts[kind] || 0) + 1;
+    return { kind, type: '', frequency: param(440), gain: param(1),
+      Q: param(1), detune: param(0), pan: param(0),
+      threshold: param(0), knee: param(0), ratio: param(1),
+      attack: param(0), release: param(0), delayTime: param(0),
+      connect() {}, start() {}, stop() {} };
+  }
+  const actx = {
+    currentTime: 0, sampleRate: 44100, destination: {},
+    createOscillator: () => node('osc'),
+    createGain: () => node('gain'),
+    createBiquadFilter: () => node('filter'),
+    createBufferSource: () => node('noise'),
+    createWaveShaper: () => node('shaper'),
+    createDynamicsCompressor: () => node('comp'),
+    createStereoPanner: () => node('pan'),
+    createDelay: () => node('delay'),
+    createBuffer: (ch, len) => ({ getChannelData: () => new Float32Array(len) }),
+    resume() {},
+  };
+  aiReset();
+  ok(CV.audio.init(actx, true), 'audio init with stub context');
+  ok(CV.audio.state().bpm === 140, 'soundtrack tempo 140 BPM');
+  // each named SFX schedules layered nodes
+  const names = ['shoot','dry','reload','hit','kill','miniKill','splitter',
+    'clang','hurt','crit','melee','lava','windup','throw','sniper',
+    'mortar','whistle','crackle','lunge','dash','dashReady','jump',
+    'jump2','land','step','heal','vial','shard','spawn','thunder',
+    'start','win','lose','ui'];
+  let sfxOk = true;
+  for (const n of names) {
+    actx.currentTime += 10;
+    const before = (counts.osc || 0) + (counts.noise || 0);
+    CV.sfx(n, CV.player.x + 3, CV.player.z - 3);
+    const made = (counts.osc || 0) + (counts.noise || 0) - before;
+    if (made < 1) { sfxOk = false; console.log('info - sfx silent: ' + n); }
+    if (n === 'shoot' && made < 3) sfxOk = false;
+    if (n === 'clang' && made < 3) sfxOk = false;
+  }
+  ok(sfxOk, 'all ' + names.length + ' named SFX schedule layered nodes');
+  ok((counts.filter || 0) > 10 && (counts.pan || 0) > 0 &&
+     (counts.comp || 0) === 1 && (counts.shaper || 0) === 1,
+     'filters, panners, compressor and distortion in graph');
+  // pan and attenuation math
+  CV.setYaw(0);
+  const left = CV.audio.panGain(CV.player.x - 10, CV.player.z);
+  const right = CV.audio.panGain(CV.player.x + 10, CV.player.z);
+  const far = CV.audio.panGain(CV.player.x, CV.player.z - 80);
+  const near = CV.audio.panGain(CV.player.x, CV.player.z - 4);
+  ok(left.pan < -0.5 && right.pan > 0.5, 'pan left/right by facing');
+  ok(far.gain < near.gain && far.gain >= 0.12,
+     'distance attenuation with floor');
+  // voice cap: footsteps capped, priority hurt still gets through
+  actx.currentTime += 100;
+  for (let i = 0; i < 80; i++) CV.sfx('step');
+  const capped = CV.audio.state().voices;
+  const oscBefore = counts.osc || 0;
+  CV.sfx('crit');
+  ok(capped <= 20 && (counts.osc || 0) > oscBefore,
+     'voice cap holds (' + capped + '), crit priority passes');
+  // scheduler emits on the 16th grid, layers by intensity
+  actx.currentTime += 100;
+  CV.audio.setIntensity(0.95);
+  CV.audio.tick();
+  for (let i = 0; i < 40; i++) { actx.currentTime += 0.11; CV.audio.tick(); }
+  const notes = CV.audio.state().notes;
+  const kinds = new Set(notes.map(n => n.kind));
+  ok(kinds.has('kick') && kinds.has('snare') && kinds.has('riff') &&
+     kinds.has('drone') && kinds.has('hat'),
+     'combat layers schedule: ' + [...kinds].join(','));
+  const stepDur = 60 / 140 / 4;
+  const offGrid = notes.filter(n =>
+    Math.abs(n.when / stepDur - Math.round(n.when / stepDur)) > 0.6);
+  ok(offGrid.length === 0, 'scheduler notes land on 16th grid');
+  // intensity rises with alert brutes, falls when quiet
+  aiReset();
+  CV.enemies.slice(0, 6).forEach((e, i) => {
+    e.alive = true; e.state = 'chase';
+    e.x = CV.player.x + i * 3; e.z = CV.player.z - 12;
+  });
+  CV.audio.setIntensity(0.1); CV.audio.setHeat(0.2);
+  for (let i = 0; i < 180; i++) CV.audio.update(1 / 60);
+  const risen = CV.audio.state().intensity;
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.fireballs.length = 0; CV.audio.setHeat(0); CV.G.health = 100;
+  for (let i = 0; i < 600; i++) CV.audio.update(1 / 60);
+  const fallen = CV.audio.state().intensity;
+  ok(risen > 0.55 && fallen < 0.3,
+     'intensity rises in combat (' + risen.toFixed(2) +
+     ') and falls quiet (' + fallen.toFixed(2) + ')');
+  // mute silences master and scheduling
+  CV.audio.setMuted(true);
+  const notesBefore = CV.audio.state().notes.length;
+  actx.currentTime += 5; CV.audio.tick(); CV.sfx('shoot');
+  ok(CV.audio.state().masterGain === 0 &&
+     CV.audio.state().notes.length === notesBefore,
+     'mute silences master and scheduler');
+  CV.audio.setMuted(false);
+  ok(CV.audio.state().masterGain > 0, 'unmute restores master');
+  // soundtrack off stops scheduling, SFX still work
+  CV.setSetting('music', false);
+  const nb2 = CV.audio.state().notes.length;
+  const ob2 = (counts.osc || 0) + (counts.noise || 0);
+  actx.currentTime += 5; CV.audio.tick(); CV.sfx('shoot');
+  ok(CV.audio.state().notes.length === nb2 &&
+     ((counts.osc || 0) + (counts.noise || 0)) > ob2 &&
+     CV.audio.state().musicGain === 0,
+     'soundtrack off stops music, SFX independent');
+  CV.setSetting('music', true);
+  // simulated 3 minutes: voices and note log bounded
+  CV.audio.setIntensity(0.9);
+  for (let i = 0; i < 720; i++) {
+    actx.currentTime += 0.25;
+    CV.audio.update(0.25); CV.audio.tick();
+  }
+  const endState = CV.audio.state();
+  ok(endState.voices < 45 && endState.notes.length <= 512,
+     '3 simulated minutes bounded: voices ' + endState.voices +
+     ', peak ' + endState.peak + ', notes ring ' + endState.notes.length);
+  aiReset();
 }
 
 

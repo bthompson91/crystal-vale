@@ -1,4 +1,4 @@
-# Crystal Vale
+# Shards of Sheol
 
 Voxel-space browser FPS prototype. One scorched valley, one lava flow,
 10 blood shards, 10 horned hell brutes guarding them, one per shard.
@@ -87,11 +87,13 @@ Open `index.html`, or play the GitHub Pages build.
   everything for a moment, thunder rumbling after. Always on, not a
   shader setting.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
-- Settings (FX button, Esc, or P) has three shader checkboxes, all
-  on by default, choices remembered on the device:
+- Settings (FX button beside the timer, Esc, or P) has three shader
+  checkboxes plus a Soundtrack toggle, all on by default, choices
+  remembered on the device:
   Hell post FX (heat haze, glow, damage fringe, low-health vignette),
-  Living sky and lava (smoke sky, flowing lava), and
-  Portal menu and win (portal backdrop, shard shockwave).
+  Living sky and lava (smoke sky, flowing lava),
+  Portal menu and win (portal backdrop, shard shockwave), and
+  Soundtrack (adaptive score, below).
   Opening settings pauses the game. With all three off the game is the
   plain 2D canvas version. If WebGL2
   is unavailable or a shader fails to compile, the game falls back to
@@ -122,7 +124,16 @@ Open `index.html`, or play the GitHub Pages build.
   sprites depth-test against perpendicular terrain distance, use
   precomputed mip levels when distant, and dither out before the far
   cull, so items do not flicker or pop in and out of view.
-- Animated lava, floating embers, procedural WebAudio bleeps, no audio files.
+- Animated lava, floating embers, and a fully procedural WebAudio
+  soundtrack plus layered sound effects. No audio files, no samples,
+  original composition. The score adapts: quiet running gets a sparse
+  low drone, heartbeat kick, distant metal and delay-soaked plucks;
+  combat brings driving kick, snare and hats under a syncopated low
+  distorted riff at 140 BPM. Intensity follows alert brutes, fireballs
+  in flight, recent damage and low health, crossfading over bars.
+  Menu is a low drone; win and death have stingers. M mutes
+  everything, the Soundtrack checkbox turns music off only. Enemy
+  sounds pan and fade with distance.
 
 ## Check
 
@@ -136,4 +147,4 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: 10 shards, per-shard escalation, elite brutes (shield, splitter, mortar), scarce health and ammo, fireballs 9 damage with 25% crit for 18.
+Latest: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.

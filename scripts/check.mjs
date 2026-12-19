@@ -57,12 +57,16 @@ ok(html.includes('safe-area-inset-right') &&
   const tbtn = html.match(/\.tbtn\{[^}]*\}/)[0];
   const gear = html.match(/#gearBtn\{[^}]*\}/)[0];
   ok(!tbtn.includes('border-radius') && !gear.includes('border-radius') &&
-     tbtn.includes('clip-path:polygon') && gear.includes('clip-path:polygon'),
-     'touch + FX buttons are chamfered plates, not circles');
-  ok(['#btnFire{clip-path', '#btnJump{clip-path', '#btnDash{clip-path',
-      '#btnWeapon{clip-path'].every(s => html.includes(s)) &&
-     html.includes('.tbtn.on::before') && html.includes('#gearBtn:active'),
-     'each button has its own clip polygon + pressed flash');
+     tbtn.includes('background:transparent') &&
+     tbtn.includes('color:transparent') &&
+     gear.includes('background:transparent') &&
+     gear.includes('color:transparent') &&
+     !html.includes('clip-path'),
+     'DOM touch + FX buttons are transparent hit areas only');
+  ok(html.includes('function drawTouchPlates()') &&
+     html.includes('function drawPlate(p,box)') &&
+     html.includes('drawText(tx,ty,label,sc'),
+     'plates + labels drawn in HUD pixel buffer, pixel font');
   ok(tbtn.includes('clamp(64px,17vmin,80px)') &&
      gear.includes('width:44px;height:44px'),
      'button sizes unchanged by restyle');
@@ -288,6 +292,58 @@ ok(stateAfter.health === stateBefore.health &&
    stateAfter.x === stateBefore.x && stateAfter.z === stateBefore.z &&
    stateAfter.mode === 'playing',
    'resize keeps health/shards/kills/timer/position');
+
+// pixel touch plates: geometry, labels, pressed/dimmed, stick
+{
+  CV.setViewport(393, 852);
+  CV.start();
+  CV.setTouchUI(false);
+  ok(CV.touchPlates().map(p => p.id).join() === 'gearBtn',
+     'desktop shows FX plate only');
+  CV.setTouchUI(true);
+  const plates = CV.touchPlates();
+  ok(plates.map(p => p.label).join() === 'FX,FIRE,JUMP,DASH,WEAPON',
+     'touch plates FX/FIRE/JUMP/DASH/WEAPON (' +
+     plates.map(p => p.label).join() + ')');
+  ok(plates.every(p => p.x >= 0 && p.y >= 0 &&
+     p.x + p.w <= CV.W && p.y + p.h <= CV.H),
+     'touch plates inside portrait frame');
+  const fire = plates.find(p => p.id === 'btnFire');
+  const jump = plates.find(p => p.id === 'btnJump');
+  const dash = plates.find(p => p.id === 'btnDash');
+  ok(fire.x > jump.x && fire.y > dash.y &&
+     Math.abs(fire.w * 393 / CV.W - 68) < 3,
+     'plate layout matches CSS cluster, sizes unchanged');
+  const centre = p => CV.buf32[(p.y + (p.h >> 1)) * CV.W +
+    p.x + (p.w >> 1)];
+  CV.render();
+  const idlePx = centre(fire);
+  CV.setBtnOn('btnFire', true);
+  CV.render();
+  ok(centre(fire) !== idlePx, 'pressed FIRE plate fill changes');
+  CV.setBtnOn('btnFire', false);
+  CV.G.got = 6; CV.player.dashCharges = 2;
+  ok(CV.touchPlates().find(p => p.id === 'btnDash').label === 'DASH 2',
+     'dash plate label shows banked charges');
+  CV.player.dashCharges = 0;
+  const dim = CV.touchPlates().find(p => p.id === 'btnDash');
+  ok(dim.label === 'DASH 0' && dim.dimmed, 'dash plate dimmed at 0 charges');
+  CV.render();
+  const dimPx = centre(dim);
+  CV.player.dashCharges = 1;
+  CV.render();
+  ok(centre(dim) !== dimPx, 'dimmed dash plate fill differs');
+  CV.G.got = 0; CV.player.dashCharges = 1;
+  // joystick pixel ring + nub
+  CV.setStickVisual(80, 640, 20, -10, true);
+  CV.render();
+  const sx = CV.W / 393, sy = CV.H / 852;
+  const nubPx = CV.buf32[Math.round((640 - 10) * sy) * CV.W +
+    Math.round((80 + 20) * sx)];
+  ok(nubPx !== 0, 'joystick nub pixel-drawn');
+  CV.setStickVisual(0, 0, 0, 0, false);
+  CV.setTouchUI(false);
+}
 
 
 // 2c. billboard flicker regressions
@@ -2773,47 +2829,9 @@ writePng('frame-arrow.png');
   CV.weaponPickups.push({ x: wx, z: wz, y: CV.heightAt(wx, wz),
     type: 2, t: 0 });
   CV.G.toastT = 0;
+  CV.setTouchUI(true); // real pixel plates draw in the HUD buffer
   CV.render();
-  // staged DOM touch plates (canvas PNG cannot capture DOM buttons):
-  // chamfered polygons matching the CSS, bottom-right cluster + FX
-  const plate = (x, y, w, h, pts, label) => {
-    const inPoly = (px, py) => {
-      let inside = false;
-      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-        const xi = x + pts[i][0] * w, yi = y + pts[i][1] * h;
-        const xj = x + pts[j][0] * w, yj = y + pts[j][1] * h;
-        if ((yi > py) !== (yj > py) &&
-            px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
-      }
-      return inside;
-    };
-    for (let py = y; py < y + h; py++) for (let px = x; px < x + w; px++) {
-      if (!inPoly(px, py)) continue;
-      const inner = px > x + 1 && px < x + w - 2 && py > y + 1 && py < y + h - 2;
-      CV.buf32[py * CV.W + px] = inner ? 0xFF08060A : 0xFF1C18C6;
-    }
-    const fontM = html.match(/var FONT=\{([\s\S]*?)\};/);
-    const FONT = fontM ? eval('({' + fontM[1] + '})') : {};
-    const tw = label.length * 4 - 1;
-    for (let i = 0; i < label.length; i++) {
-      const glyph = FONT[label[i]] || FONT[' '];
-      if (!glyph) continue;
-      for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
-        if (glyph[r * 3 + c] !== '1') continue;
-        CV.buf32[(y + h / 2 - 2 + r) * CV.W +
-          Math.round(x + w / 2 - tw / 2) + i * 4 + c] = 0xFF60B0FF;
-      }
-    }
-  };
-  const bw = 34, bh = 34;
-  plate(CV.W - bw - 6, CV.H - bh - 8, bw, bh,
-    [[.24,0],[1,.06],[.94,1],[0,.9],[.02,.34]], 'FIRE');
-  plate(CV.W - bw * 2 - 14, CV.H - bh - 8, bw, bh,
-    [[.1,.04],[.88,0],[1,.78],[.76,1],[0,.92]], 'JUMP');
-  plate(CV.W - bw - 6, CV.H - bh * 2 - 16, bw, bh,
-    [[.28,0],[1,.18],[.84,1],[0,.76],[.08,.2]], 'DASH');
-  plate(CV.W - bw * 2 - 14, CV.H - bh * 2 - 16, bw, bh,
-    [[.14,0],[.96,.1],[1,.84],[.7,1],[0,.88],[.04,.28]], 'WEAP');
+  CV.setTouchUI(false);
 }
 writePng('frame-pickup-pointer.png');
 // health shot: vial and orb staged ahead of spawn

@@ -197,6 +197,10 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: soundtrack rework, drop A distorted chug riff grouped
+Latest: touch buttons and joystick drawn as pixel plates in the HUD
+buffer, same pixel font and stepped edges as the HUD, DOM buttons are
+transparent hit areas. Before that: weapons and ammo spawn close to
+the player with a second pointer to the nearest pickup. Before that:
+soundtrack rework, drop A distorted chug riff grouped
 1-2-1-3-1-1 in combat, plucks only in quiet moments, weapon label
 readability fix. Before that: FOES enemy counter beside KILLS, health regenerates 6 HP/s under 100 after 2s without damage (same rate overheal decays), double dash unlocks at shard 6 with two banked charges refilling sequentially. Before that: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.

@@ -17,20 +17,14 @@
   #game{z-index:1}
   #gl{z-index:2;display:none;pointer-events:none;background:transparent}
   #hud{z-index:3;display:none;pointer-events:none;background:transparent}
-  /* angular chamfered plates, not circles: blood border plate behind
-     a dark inset plate, both clipped to the same irregular polygon */
+  /* touch plates are drawn pixel-stepped in the HUD buffer (same
+     internal resolution + pixel font as the HUD); DOM buttons are
+     transparent hit areas only, sizes/positions unchanged */
   #gearBtn{position:fixed;z-index:10;right:calc(6px + env(safe-area-inset-right));
     top:calc(4px + env(safe-area-inset-top));width:44px;height:44px;
-    border:2px solid transparent;background:rgba(198,24,28,.85);color:#ffb060;
-    clip-path:polygon(22% 0,100% 8%,92% 100%,0 88%,4% 30%);
-    font:700 13px ui-monospace,Menlo,monospace;letter-spacing:1px;
-    text-shadow:2px 2px 0 #0a0608;touch-action:none;
+    border:0;background:transparent;color:transparent;
+    font:700 13px ui-monospace,Menlo,monospace;touch-action:none;
     -webkit-tap-highlight-color:transparent;cursor:pointer}
-  #gearBtn::before{content:'';position:absolute;inset:0;z-index:-1;
-    background:rgba(10,6,8,.78);
-    clip-path:polygon(22% 0,100% 8%,92% 100%,0 88%,4% 30%)}
-  #gearBtn:active{background:#ff7818}
-  #gearBtn:active::before{background:rgba(198,24,28,.65)}
   #settingsPanel{position:fixed;z-index:20;left:50%;top:50%;
     transform:translate(-50%,-50%);width:min(92vw,360px);
     max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;
@@ -54,24 +48,9 @@
     touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
   .tbtn{position:fixed;z-index:5;display:none;align-items:center;justify-content:center;
     width:clamp(64px,17vmin,80px);height:clamp(64px,17vmin,80px);
-    border:3px solid transparent;background:rgba(198,24,28,.85);
-    clip-path:polygon(18% 0,100% 12%,88% 100%,0 82%,6% 26%);
-    color:#ffb060;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:1px;
-    text-shadow:2px 2px 0 #0a0608;
+    border:0;background:transparent;color:transparent;
+    font:700 14px ui-monospace,Menlo,monospace;
     touch-action:none;-webkit-tap-highlight-color:transparent}
-  .tbtn::before{content:'';position:absolute;inset:0;z-index:-1;
-    background:rgba(10,6,8,.62);
-    clip-path:polygon(18% 0,100% 12%,88% 100%,0 82%,6% 26%)}
-  .tbtn.on{background:#ff7818}
-  .tbtn.on::before{background:rgba(198,24,28,.65)}
-  #btnFire{clip-path:polygon(24% 0,100% 6%,94% 100%,0 90%,2% 34%)}
-  #btnFire::before{clip-path:polygon(24% 0,100% 6%,94% 100%,0 90%,2% 34%)}
-  #btnJump{clip-path:polygon(10% 4%,88% 0,100% 78%,76% 100%,0 92%)}
-  #btnJump::before{clip-path:polygon(10% 4%,88% 0,100% 78%,76% 100%,0 92%)}
-  #btnDash{clip-path:polygon(28% 0,100% 18%,84% 100%,0 76%,8% 20%)}
-  #btnDash::before{clip-path:polygon(28% 0,100% 18%,84% 100%,0 76%,8% 20%)}
-  #btnWeapon{clip-path:polygon(14% 0,96% 10%,100% 84%,70% 100%,0 88%,4% 28%)}
-  #btnWeapon::before{clip-path:polygon(14% 0,96% 10%,100% 84%,70% 100%,0 88%,4% 28%)}
   #btnFire{right:calc(16px + env(safe-area-inset-right));
     bottom:calc(20px + env(safe-area-inset-bottom))}
   #btnJump{right:calc(108px + env(safe-area-inset-right));
@@ -84,11 +63,10 @@
     bottom:calc(116px + env(safe-area-inset-bottom));
     width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px);
     font-size:11px}
-  .tbtn.cool{opacity:.35}
-  #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;border-radius:50%;
-    border:3px solid rgba(255,120,40,.55);background:rgba(10,6,8,.3);touch-action:none;pointer-events:none}
-  #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;border-radius:50%;
-    background:rgba(255,140,50,.6)}
+  #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;
+    background:transparent;touch-action:none;pointer-events:none}
+  #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;
+    background:transparent}
   body.touch .tbtn{display:flex}
   body.touch #stick{display:block;opacity:0}
 </style>
@@ -858,6 +836,12 @@ var keys={};
 var stickVec={x:0,y:0,active:false};
 var firing=false,jumpHeld=false,dashHeld=false;
 var dashBtnEl=document.getElementById('btnDash');
+/* pixel touch plates: DOM buttons are transparent hit areas, the
+   plates + labels draw in the HUD buffer at internal resolution */
+var touchUI=false;
+var btnOn={btnFire:false,btnJump:false,btnDash:false,btnWeapon:false,
+  gearBtn:false};
+var stickVis={show:false,x:0,y:0,dx:0,dy:0};
 function dashMax(){return G.got>=6?2:1;} /* double dash from shard 6 */
 function syncDashBtn(){
   if(!dashBtnEl||!dashBtnEl.classList)return;
@@ -3315,8 +3299,9 @@ function render(){
   if(G.flash>0.02)rectDither(0,0,W,H,3,G.flash*0.27);
   if(G.mode!=='menu')drawViewmodelAndHud();
   else if(shadersActive()){
-    hudBuf32.fill(0);drawBuf=hudBuf32;drawMenu();drawBuf=buf32;
-  }else drawMenu();
+    hudBuf32.fill(0);drawBuf=hudBuf32;drawMenu();drawTouchPlates();
+    drawBuf=buf32;
+  }else{drawMenu();drawTouchPlates();}
   presentFrame();
 }
 function fmtTime(s){
@@ -3608,6 +3593,121 @@ function drawPickupArrow(L){
   drawText(gx+13,by+5,info.label,1,2);
   drawText(bx+boxW-4,by+5,distTxt,1,close?15:3,'r');
 }
+/* chamfered plate polygons, fractions of the button box */
+var PLATES=[
+ {id:'gearBtn',label:'FX',always:true,
+  pts:[[.22,0],[1,.08],[.92,1],[0,.88],[.04,.3]]},
+ {id:'btnFire',label:'FIRE',
+  pts:[[.24,0],[1,.06],[.94,1],[0,.9],[.02,.34]]},
+ {id:'btnJump',label:'JUMP',
+  pts:[[.1,.04],[.88,0],[1,.78],[.76,1],[0,.92]]},
+ {id:'btnDash',label:'DASH',
+  pts:[[.28,0],[1,.18],[.84,1],[0,.76],[.08,.2]]},
+ {id:'btnWeapon',label:'WEAPON',
+  pts:[[.14,0],[.96,.1],[1,.84],[.7,1],[0,.88],[.04,.28]]}];
+/* CSS-pixel box mirroring the stylesheet (fallback when the DOM
+   rect is unavailable, e.g. headless); live rect wins so safe-area
+   insets land exactly under the drawn plate */
+function plateCssBox(id){
+  var vmin=Math.min(VIEW_W,VIEW_H);
+  var big=clamp(17*vmin/100,64,80),small=clamp(14*vmin/100,56,68);
+  if(id==='gearBtn')return {x:VIEW_W-6-44,y:4,w:44,h:44};
+  if(id==='btnFire')return {x:VIEW_W-16-big,y:VIEW_H-20-big,w:big,h:big};
+  if(id==='btnJump')return {x:VIEW_W-108-small,y:VIEW_H-20-small,w:small,h:small};
+  if(id==='btnDash')return {x:VIEW_W-16-small,y:VIEW_H-116-small,w:small,h:small};
+  return {x:VIEW_W-108-small,y:VIEW_H-116-small,w:small,h:small};
+}
+function plateBox(id){
+  var b=plateCssBox(id),el=document.getElementById(id);
+  if(el&&el.getBoundingClientRect){
+    var r=el.getBoundingClientRect();
+    if(r&&r.width>0&&r.height>0)
+      b={x:r.left,y:r.top,w:r.width,h:r.height};
+  }
+  var sx=W/Math.max(1,VIEW_W),sy=H/Math.max(1,VIEW_H);
+  return {x:Math.round(b.x*sx),y:Math.round(b.y*sy),
+    w:Math.max(8,Math.round(b.w*sx)),h:Math.max(8,Math.round(b.h*sy))};
+}
+function inPlate(pts,x,y,w,h,px,py){
+  var inside=false;
+  for(var i=0,j=pts.length-1;i<pts.length;j=i++){
+    var xi=x+pts[i][0]*w,yi=y+pts[i][1]*h;
+    var xj=x+pts[j][0]*w,yj=y+pts[j][1]*h;
+    if((yi>py)!==(yj>py)&&px<(xj-xi)*(py-yi)/(yj-yi)+xi)inside=!inside;
+  }
+  return inside;
+}
+function plateLabel(p){
+  if(p.id==='btnDash'&&dashMax()>1)return 'DASH '+player.dashCharges;
+  return p.label;
+}
+function touchPlates(){
+  var out=[];
+  for(var i=0;i<PLATES.length;i++){
+    var p=PLATES[i];
+    if(!p.always&&!touchUI)continue;
+    var b=plateBox(p.id);
+    out.push({id:p.id,label:plateLabel(p),x:b.x,y:b.y,w:b.w,h:b.h,
+      pressed:!!btnOn[p.id],
+      dimmed:p.id==='btnDash'&&player.dashCharges<=0});
+  }
+  return out;
+}
+function drawPlate(p,box){
+  var pressed=!!btnOn[p.id];
+  var dimmed=p.id==='btnDash'&&player.dashCharges<=0;
+  var border=dimmed?9:(pressed?14:1);
+  var fill=dimmed?11:(pressed?13:12);
+  var x=box.x,y=box.y,w=box.w,h=box.h;
+  for(var py=y;py<y+h;py++){
+    if(py<0||py>=H)continue;
+    for(var px=x;px<x+w;px++){
+      if(px<0||px>=W)continue;
+      if(!inPlate(p.pts,x,y,w,h,px+0.5,py+0.5))continue;
+      var inner=inPlate(p.pts,x+2,y+2,w-4,h-4,px+0.5,py+0.5);
+      drawBuf[py*W+px]=PAL32[inner?fill:border];
+    }
+  }
+  var label=plateLabel(p);
+  var sc=fitScale(label,w-4,2);
+  var tx=Math.round(x+w/2),ty=Math.round(y+h/2-5*sc/2);
+  drawText(tx+1,ty+1,label,sc,0,'c');
+  drawText(tx,ty,label,sc,dimmed?13:(pressed?15:14),'c');
+}
+function drawStick(){
+  if(!touchUI||!stickVis.show)return;
+  var sx=W/Math.max(1,VIEW_W),sy=H/Math.max(1,VIEW_H);
+  var cx=stickVis.x*sx,cy=stickVis.y*sy;
+  var r=52*sx;
+  for(var py=Math.floor(cy-r);py<=cy+r;py++){
+    if(py<0||py>=H)continue;
+    for(var px=Math.floor(cx-r);px<=cx+r;px++){
+      if(px<0||px>=W)continue;
+      var d=Math.hypot(px+0.5-cx,(py+0.5-cy)/Math.max(0.2,sy/sx));
+      if(d<=r&&d>r-2)drawBuf[py*W+px]=PAL32[13];
+      else if(d<=r-2&&BAYER[(py&3)*4+(px&3)]<0.3)
+        drawBuf[py*W+px]=PAL32[0];
+    }
+  }
+  var nx=(stickVis.x+stickVis.dx)*sx,ny=(stickVis.y+stickVis.dy)*sy;
+  var nr=20*sx;
+  for(var qy=Math.floor(ny-nr);qy<=ny+nr;qy++){
+    if(qy<0||qy>=H)continue;
+    for(var qx=Math.floor(nx-nr);qx<=nx+nr;qx++){
+      if(qx<0||qx>=W)continue;
+      var nd=Math.hypot(qx+0.5-nx,(qy+0.5-ny)/Math.max(0.2,sy/sx));
+      if(nd<=nr)drawBuf[qy*W+qx]=PAL32[nd>nr-2?14:2];
+    }
+  }
+}
+function drawTouchPlates(){
+  drawStick();
+  for(var i=0;i<PLATES.length;i++){
+    var p=PLATES[i];
+    if(!p.always&&!touchUI)continue;
+    drawPlate(p,plateBox(p.id));
+  }
+}
 function drawViewmodelAndHud(){
   var L=HUDL,s=L.s;
   /* vignette over the world, under the HUD */
@@ -3736,6 +3836,7 @@ function drawViewmodelAndHud(){
     rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,2,2);
     drawText(W/2,E.newY+(E.btnH>18?6:4),'NEW VALLEY',2,14,'c');
   }
+  drawTouchPlates();
 }
 function drawMenu(){
   var M=MENUL;
@@ -4143,11 +4244,13 @@ if(gearEl){
     ev.preventDefault();ev.stopPropagation();
     if(settingsOpen)closeSettings();else openSettings();
   });
+  gearEl.addEventListener('mousedown',function(){btnOn.gearBtn=true;});
+  gearEl.addEventListener('mouseup',function(){btnOn.gearBtn=false;});
   gearEl.addEventListener('touchstart',function(ev){
-    ev.preventDefault();ev.stopPropagation();
+    ev.preventDefault();ev.stopPropagation();btnOn.gearBtn=true;
   },{passive:false});
   gearEl.addEventListener('touchend',function(ev){
-    ev.preventDefault();ev.stopPropagation();
+    ev.preventDefault();ev.stopPropagation();btnOn.gearBtn=false;
     if(settingsOpen)closeSettings();else openSettings();
   },{passive:false});
 }
@@ -4170,7 +4273,7 @@ syncSettingsUI();
 if(anyShaderOn())initGL();
 
 /* ---------- input ---------- */
-function isTouchUI(){document.body.classList.add('touch');}
+function isTouchUI(){touchUI=true;document.body.classList.add('touch');}
 if('ontouchstart'in window)isTouchUI();
 window.addEventListener('keydown',function(ev){
   var k=ev.key.toLowerCase();
@@ -4226,6 +4329,7 @@ var stickId=null,lookId=null,stickOx=0,stickOy=0,lookLx=0;
 var stickEl=document.getElementById('stick');
 var nubEl=document.getElementById('nub');
 function setStickVisual(x,y,dx,dy,show){
+  stickVis={show:!!show,x:x,y:y,dx:dx,dy:dy};
   stickEl.style.left=(x-52)+'px';stickEl.style.top=(y-52)+'px';
   stickEl.style.opacity=show?'1':'0';
   nubEl.style.left=(32+dx)+'px';nubEl.style.top=(32+dy)+'px';
@@ -4278,15 +4382,17 @@ function bindButton(id,on,off){
   var el=document.getElementById(id);
   el.addEventListener('touchstart',function(ev){
     ev.preventDefault();ev.stopPropagation();isTouchUI();
-    el.classList.add('on');on();
+    btnOn[id]=true;el.classList.add('on');on();
   },{passive:false});
   el.addEventListener('touchend',function(ev){
-    ev.preventDefault();el.classList.remove('on');off();
+    ev.preventDefault();btnOn[id]=false;el.classList.remove('on');off();
   },{passive:false});
   el.addEventListener('mousedown',function(ev){
-    ev.preventDefault();el.classList.add('on');on();
+    ev.preventDefault();btnOn[id]=true;el.classList.add('on');on();
   });
-  el.addEventListener('mouseup',function(){el.classList.remove('on');off();});
+  el.addEventListener('mouseup',function(){
+    btnOn[id]=false;el.classList.remove('on');off();
+  });
 }
 bindButton('btnFire',function(){
   if(G.mode!=='playing'){startGame();return;}
@@ -4391,6 +4497,10 @@ window.CrystalVale={
   view:function(){return {W:W,H:H,aspect:ASPECT,hfovDeg:HFOV,focal:FOCAL,
     horizon:HORIZON,canvasW:canvas.width,canvasH:canvas.height};},
   layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
+  touchPlates:touchPlates,
+  setTouchUI:function(v){touchUI=!!v;},
+  setBtnOn:function(id,v){btnOn[id]=!!v;},
+  setStickVisual:setStickVisual,
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
   settings:function(){return {post:SET.post,living:SET.living,

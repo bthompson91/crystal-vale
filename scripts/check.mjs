@@ -37,14 +37,21 @@ ok(html.includes('FIND 10 BLOOD SHARDS') && html.includes('GUARDED BY HELL BRUTE
    'hell objective text present');
 ok(!html.includes('AMBER CRYSTALS') && !html.includes('STONE SENTINELS'),
    'old happy objective text gone');
-// palette: no bright green, no teal, no blue sky left
+// palette: hell 0-15 has no bright green, teal or blue. Scoped
+// exception from 16 up: neon aqua pads + shard colour cycle only.
 const palM = html.match(/var PAL=\[([\s\S]*?)\];/);
 const pal = palM ? [...palM[1].matchAll(/\[(\d+),(\d+),(\d+)\]/g)]
   .map(m => [+m[1], +m[2], +m[3]]) : [];
-ok(pal.length === 16, 'palette has 16 colours (' + pal.length + ')');
-ok(!pal.some(c => c[1] > c[0] + 40 && c[1] > c[2] + 40), 'no bright green in palette');
-ok(!pal.some(c => c[1] > 90 && c[2] > 90 && c[0] < 80), 'no teal in palette');
-ok(!pal.some(c => c[2] > c[0] + 30), 'no blue sky in palette');
+const hellPal = pal.slice(0, 16);
+ok(pal.length === 50, 'palette 16 hell + 34 scoped exception (' +
+   pal.length + ')');
+ok(!hellPal.some(c => c[1] > c[0] + 40 && c[1] > c[2] + 40),
+   'no bright green in hell palette');
+ok(!hellPal.some(c => c[1] > 90 && c[2] > 90 && c[0] < 80),
+   'no teal in hell palette');
+ok(!hellPal.some(c => c[2] > c[0] + 30), 'no blue in hell palette');
+ok(pal[16][1] > 200 && pal[16][2] > 200 && pal[16][0] < 60,
+   'pad neon aqua present at index 16');
 ok(html.includes('gesturestart') && html.includes('gesturechange') &&
    html.includes('gestureend') && html.includes('dblclick') &&
    html.includes('lastTouchEnd'), 'gesture/dblclick/double-tap handlers present');
@@ -2830,6 +2837,198 @@ function bootFresh(storageData, glMode, search) {
      'staggered brute stops moving and attacking');
 }
 
+// 2g10. neon aqua pads, searchlight beams, shard colour cycle
+{
+  const names = ['red','orange','yellow','green','blue','pink',
+    'purple','aqua','white','black'];
+  ok(JSON.stringify(CV.shardCycle) === JSON.stringify(names),
+     'shard cycle order red..black as specified');
+  const c0 = CV.crystals[0];
+  const seq = names.map((n, i) =>
+    CV.shardColour(c0, i * CV.shardCycleT + 0.01));
+  ok(JSON.stringify(seq) === JSON.stringify(names),
+     'shard steps through cycle in order');
+  ok(CV.shardColour(c0, 10 * CV.shardCycleT + 0.01) === 'red',
+     'shard cycle wraps black back to red');
+  ok(CV.shardColour(CV.crystals[1], 0.01) !==
+     CV.shardColour(c0, 0.01),
+     'shards offset in cycle from each other');
+  // pixel scan helper: count exact palette colour in frame
+  const countCol = idx => {
+    const c = CV.palette[idx];
+    const want = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+    let n = 0;
+    for (let i = 0; i < CV.buf32.length; i++)
+      if ((CV.buf32[i] >>> 0) === want) n++;
+    return n;
+  };
+  const countColAbove = (idx, yMax) => {
+    const c = CV.palette[idx];
+    const want = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+    let n = 0;
+    for (let y = 0; y < yMax; y++) for (let x = 0; x < CV.W; x++)
+      if ((CV.buf32[y * CV.W + x] >>> 0) === want) n++;
+    return n;
+  };
+  // stage: pad ahead, shard beside it, black phase
+  aiReset();
+  CV.setViewport(1280, 720);
+  const pad = CV.jumpPads[0];
+  pad.armed = true; pad.coolT = 0;
+  const px = arenaSpot.x, pz = arenaSpot.z - 16;
+  const opx = pad.x, opz = pad.z, opy = pad.y;
+  pad.x = px; pad.z = pz; pad.y = CV.heightAt(px, pz);
+  const shard = CV.crystals[0];
+  const osx = shard.x, osz = shard.z, osy = shard.y;
+  shard.x = px + 4; shard.z = pz; shard.y = CV.heightAt(px + 4, pz);
+  shard.taken = false;
+  CV.crystals.slice(1).forEach(c => { c.taken = true; });
+  CV.G.lockLeft = 0;
+  // force black phase: colPhase 0, time at black slot
+  const savedTime = CV.G.time;
+  CV.G.time = 9 * CV.shardCycleT + 0.1;
+  ok(CV.shardColour(shard) === 'black', 'staged shard in black phase');
+  CV.setYaw(0);
+  CV.render();
+  ok(countCol(CV.padColours.neon) > 40,
+     'neon aqua pad pixels in frame (' +
+     countCol(CV.padColours.neon) + ')');
+  ok(countColAbove(CV.padColours.neon, 60) > 5 &&
+     countColAbove(CV.padColours.pale, 60) > 0,
+     'searchlight beam reaches top of frame');
+  ok(CV.beamH === 26, 'beam height 26u into the sky');
+  const blackMain = 20 + 9 * 3, blackBright = blackMain + 1;
+  ok(countCol(blackMain) > 5 && countCol(blackBright) > 5,
+     'black shard has dark core plus bright outline pixels');
+  // dormant: locked shard stays dim, no bright cycle colour
+  CV.G.lockLeft = 3;
+  CV.G.time = 3 * CV.shardCycleT + 0.1; /* green phase */
+  CV.render();
+  const greenMain = 20 + 3 * 3, greenBright = greenMain + 1;
+  ok(countCol(greenBright) === 0,
+     'dormant shard shows no bright cycle colour');
+  CV.G.lockLeft = 0;
+  CV.render();
+  ok(countCol(greenMain) + countCol(greenBright) > 5,
+     'awake shard shows its cycle colour');
+  // cooldown dims pad and beam: neon gone, dark aqua present
+  CV.jumpPads.forEach(q => { q.armed = false; q.coolT = 0.9; });
+  CV.render();
+  ok(countCol(CV.padColours.neon) < 40,
+     'cooldown pads and beams dim from neon (' +
+     countCol(CV.padColours.neon) + ' neon px left)');
+  CV.jumpPads.forEach(q => { q.armed = true; q.coolT = 0; });
+  // restore staged positions
+  pad.x = opx; pad.z = opz; pad.y = opy;
+  shard.x = osx; shard.z = osz; shard.y = osy;
+  CV.G.time = savedTime;
+  CV.crystals.forEach(c => { c.taken = false; });
+}
+
+// 2g11. shard lightning: bursts up, colour follows, dormant faint
+{
+  const bt = CV.boltTiming;
+  ok(bt.period === 2.9 && bt.burst === 0.55 && bt.segs === 14 &&
+     bt.forks === 3, 'bolt timing 2.9s period, 0.55s burst, ' +
+     '14 segs, 3 forks');
+  const c0 = CV.crystals[0];
+  const strike = CV.shardBolt(c0, 0.03, false);
+  ok(strike.on && strike.intensity === 1 &&
+     strike.height >= 20 && strike.height <= 27,
+     'bolt strikes full intensity, height ' +
+     strike.height.toFixed(1) + 'u up');
+  ok(!CV.shardBolt(c0, 1.5, false).on,
+     'bolt pauses between bursts');
+  ok(CV.shardBolt(c0, 0.1, false).intensity <
+     CV.shardBolt(c0, 0.2, false).intensity,
+     'bolt flickers: dip then restrike');
+  ok(CV.shardBolt(c0, 0.03 + bt.period, false).burst ===
+     strike.burst + 1, 'next burst re-rolls the bolt shape');
+  let maxOn = 0;
+  for (let t = 0; t < 30; t += 0.05) {
+    const n = CV.crystals.filter(c =>
+      CV.shardBolt(c, t, false).on).length;
+    if (n > maxOn) maxOn = n;
+  }
+  ok(maxOn <= 4, 'burst offsets stagger strikes (max ' + maxOn +
+     ' of 10 at once)');
+  const faint = CV.shardBolt(c0, 0.05, true);
+  ok(faint.on && faint.faint && faint.height === bt.faintH &&
+     faint.intensity < 0.5,
+     'dormant shard only spits a faint ' + bt.faintH + 'u spark');
+  let faintOn = 0;
+  for (let t = 0; t < 47; t += 0.05)
+    if (CV.shardBolt(c0, t, true).on) faintOn++;
+  ok(faintOn / (47 / 0.05) < 0.05,
+     'dormant spark duty cycle under 5%');
+  // pixel staging: shard ahead, bolt on in a chosen colour phase
+  const countCol = idx => {
+    const c = CV.palette[idx];
+    const want = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+    let n = 0;
+    for (let y = 0; y < 80; y++) for (let x = 0; x < CV.W; x++)
+      if ((CV.buf32[y * CV.W + x] >>> 0) === want) n++;
+    return n;
+  };
+  const findTime = (colour, dormant) => {
+    for (let t = 0; t < 60; t += 0.01) {
+      const b = CV.shardBolt(c0, t, dormant);
+      if (b.on && b.intensity > 0.8 &&
+          CV.shardColour(c0, t) === colour) return t;
+    }
+    return -1;
+  };
+  aiReset();
+  CV.setViewport(1280, 720);
+  const shard = CV.crystals[0];
+  const osx = shard.x, osz = shard.z, osy = shard.y;
+  shard.x = arenaSpot.x + 5; shard.z = arenaSpot.z - 18;
+  shard.y = CV.heightAt(shard.x, shard.z);
+  shard.taken = false;
+  CV.crystals.slice(1).forEach(c => { c.taken = true; });
+  CV.jumpPads.forEach(q => { q.armed = false; q.coolT = 0.9; });
+  const savedTime = CV.G.time;
+  CV.G.lockLeft = 0;
+  CV.G.time = findTime('green', false);
+  ok(CV.G.time >= 0, 'found green-phase strike time');
+  CV.setYaw(0);
+  CV.render();
+  const greenBright = 20 + 3 * 3 + 1, blueBright = 20 + 4 * 3 + 1;
+  ok(countCol(45) > 5,
+     'white-hot bolt core reaches top of frame (' +
+     countCol(45) + ' px)');
+  ok(countCol(greenBright) > 5,
+     'bolt glow follows green shard phase (' +
+     countCol(greenBright) + ' px up high)');
+  CV.G.time = findTime('blue', false);
+  CV.render();
+  ok(countCol(blueBright) > 5 && countCol(greenBright) === 0,
+     'bolt glow follows blue shard phase, green gone');
+  // dormant: no white core, no bright glow up high
+  CV.G.lockLeft = 3;
+  CV.G.time = 0.05;
+  CV.render();
+  ok(countCol(45) === 0 && countCol(greenBright) === 0,
+     'dormant shard throws no sky bolt');
+  // crackle: fresh strike near player fires shardZap once
+  CV.G.lockLeft = 0;
+  shard.x = CV.player.x; shard.z = CV.player.z - 6;
+  shard.y = CV.heightAt(shard.x, shard.z);
+  shard.boltBurst = -1;
+  CV.G.time = 0.02;
+  const zapBefore = CV.audio.state().sfxCount.shardZap || 0;
+  CV.update(1 / 60);
+  ok((CV.audio.state().sfxCount.shardZap || 0) === zapBefore + 1,
+     'near strike crackles once');
+  CV.update(1 / 60);
+  ok((CV.audio.state().sfxCount.shardZap || 0) === zapBefore + 1,
+     'same burst does not crackle twice');
+  CV.jumpPads.forEach(q => { q.armed = true; q.coolT = 0; });
+  shard.x = osx; shard.z = osz; shard.y = osy;
+  CV.G.time = savedTime;
+  CV.crystals.forEach(c => { c.taken = false; });
+}
+
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
 {
   const counts = {};
@@ -3512,6 +3711,53 @@ CV.G.mode = 'won'; CV.G.got = 10; CV.G.kills = 37; CV.G.timer = 754;
 CV.render();
 writePng('frame-win-portrait.png');
 CV.setViewport(1280, 720);
+
+
+// aqua pad shot: neon pad, searchlight beam, coloured shard beside it
+{
+  CV.setViewport(1280, 720);
+  aiReset();
+  const pad = CV.jumpPads[0];
+  pad.armed = true; pad.coolT = 0;
+  const px = arenaSpot.x - 3, pz = arenaSpot.z - 15;
+  pad.x = px; pad.z = pz; pad.y = CV.heightAt(px, pz);
+  const shard = CV.crystals[0];
+  shard.x = px + 5; shard.z = pz + 1;
+  shard.y = CV.heightAt(shard.x, shard.z);
+  shard.taken = false;
+  CV.crystals.slice(1).forEach(c => { c.taken = true; });
+  CV.G.lockLeft = 0;
+  CV.G.time = 5 * CV.shardCycleT + 0.1; /* pink phase */
+  CV.setYaw(0);
+  CV.G.toastT = 0;
+  CV.render();
+}
+writePng('frame-aqua-pad.png');
+
+// shard lightning shot: bolt up from a pink shard, aqua beam beside
+{
+  CV.setViewport(1280, 720);
+  aiReset();
+  const pad = CV.jumpPads[0];
+  pad.armed = true; pad.coolT = 0;
+  pad.x = arenaSpot.x - 6; pad.z = arenaSpot.z - 16;
+  pad.y = CV.heightAt(pad.x, pad.z);
+  const shard = CV.crystals[0];
+  shard.x = arenaSpot.x + 3.5; shard.z = arenaSpot.z - 12;
+  shard.y = CV.heightAt(shard.x, shard.z);
+  shard.taken = false;
+  CV.crystals.slice(1).forEach(c => { c.taken = true; });
+  CV.G.lockLeft = 0;
+  for (let t = 0; t < 60; t += 0.01) {
+    const b = CV.shardBolt(shard, t, false);
+    if (b.on && b.intensity > 0.8 &&
+        CV.shardColour(shard, t) === 'pink') { CV.G.time = t; break; }
+  }
+  CV.setYaw(0);
+  CV.G.toastT = 0;
+  CV.render();
+}
+writePng('frame-shard-lightning.png');
 
 // shader previews (software approximation, node has no GLSL):
 // portal menu + settings panel, tall aspect

@@ -6,7 +6,8 @@ Voxel-space browser FPS prototype. One scorched valley, one lava flow,
 Built on the principles of
 [monteslu/retro-3d-ridge](https://github.com/monteslu/retro-3d-ridge):
 baked heightfield world, finite camera angles (yaw snapped to 128 steps),
-locked 16-colour palette with ordered dithering, and depth-buffer occlusion
+locked 16-colour hell palette with ordered dithering (neon aqua jump
+pads and colour-cycling shards are the scoped exception), and depth-buffer occlusion
 for billboard sprites. No external assets, no build step. Optional shader
 packs sit on top as a post layer, on by default (see Settings).
 Sprites are hand-coded pixel maps in the source. The hell look is original
@@ -46,14 +47,24 @@ Open `index.html`, or play the GitHub Pages build.
   drops a +12 health orb instead of the usual +6. Let the stagger
   expire and it recovers to 2 HP and cannot stagger again for
   5 seconds.
-- Seven jump pads sit spread up the valley: dark basalt rings with
-  glowing runes. Step on one and it launches you up about 5.3 units
+- Seven jump pads sit spread up the valley: neon aqua rings with
+  glowing runes and a searchlight beam straight up into the sky,
+  so you can spot one across the valley. The beam dims while the
+  pad cools down. Step on one and it launches you up about 5.3 units
   (near three times jump height) and forwards in your move
   direction, or facing if standing still. Air control and your
   double jump stay live, landing costs nothing, and the pad only
   rearms once you step off it. Brutes do not use them. Handy for
   snatching a shard at the top of its bob, or escaping a wave.
-- Collect all 10 blood shards. Shards float up and down on a 2.4
+- Collect all 10 blood shards. Shards cycle through red, orange,
+  yellow, green, blue, pink, purple, aqua, white and black, each
+  shard offset from the others; a sleeping shard stays dim.
+  An awake shard throws lightning straight up into the sky in
+  bursts, jagged forks with a white-hot core in the shard's current
+  colour, then pauses, so you can spot one across the valley and
+  tell it apart from the steady aqua pad beams. Sleeping shards
+  only spit a faint short spark. Up close a strike crackles.
+  Shards float up and down on a 2.4
   second cycle, each out of phase with the others: grab one when it
   sinks into reach (it glows bright and shimmers), or jump to snatch
   it at the top of its arc. Taking a hit slows you 40% for 0.8
@@ -229,8 +240,10 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: glory kills and jump pads, seven seeded launch rings per
-valley. Before
+Latest: shard lightning bursts skyward in the shard's cycle colour,
+neon aqua jump pads with searchlight beams, colour-cycling shards.
+Before that: glory kills and jump pads, seven seeded launch rings
+per valley. Before
 that: balance pack, floating timing shards, hit-slow, intercept
 spawns, shard kill-lock, bounce off brutes and trees. Before that:
 touch buttons and joystick drawn as pixel plates in the HUD

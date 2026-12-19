@@ -168,7 +168,8 @@ Open `index.html`, or play the GitHub Pages build.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
 - Announcer voice reads the major banners (shard lock counts, shard
   wakes, double dash, glory kill, weapon spawns and pickups, win and
-  death) pitched down an octave with a silly big reverb. Generated
+  death) pitched down half an octave with the octave-down voice
+  blended under at 50% and a silly big reverb. Generated
   offline with Piper TTS, embedded in the page, mute-aware.
 - Settings (SETTINGS plate on the start and end screens, Esc, or P) has seven shader
   checkboxes plus a Soundtrack toggle, all on by default, choices
@@ -217,7 +218,12 @@ Open `index.html`, or play the GitHub Pages build.
 - Animated lava, floating embers, and a WebAudio soundtrack made of
   real sampled stems rendered offline (GeneralUser GS sampled
   distortion guitar, pick bass, power drum kit, strings, choir,
-  harp and tubular bells, amp and room processing baked in),
+  harp and tubular bells, amp and room processing baked in;
+  drums pitched down, parallel compressed, big room, layered
+  with supplied kick, metal snare and open hat samples;
+  supplied tom loop conformed from 72 BPM plays only in quiet
+  sections, supplied grinder loop conformed from about 130 BPM
+  comes in only in heavy sections),
   embedded in the file as 4-bar loops crossfaded by intensity.
   Layered sound effects stay procedural. Original composition. The score adapts: quiet running gets a sparse
   drop A drone, heartbeat kick, distant metal and quiet delay plucks;

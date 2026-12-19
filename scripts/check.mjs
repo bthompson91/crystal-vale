@@ -3326,6 +3326,10 @@ function bootFresh(storageData, glMode, search) {
     ok(clipsOk && clipBytes > 100000 && clipBytes < 300000,
        'embedded clips are sane mp3s (' + Math.round(clipBytes / 1024) +
        'KB total)');
+    ok(html.includes('half an octave (6 semitones') &&
+       html.includes('octave-down version blended under at'),
+       'announcer pitch processing documented: half octave main, ' +
+       'octave-down blend under at 50%');
     ok(CV.voiceKeyFor('KILL 1 BRUTE TO WAKE THE SHARD') === 'kill1' &&
        CV.voiceKeyFor('KILL 5 BRUTES TO WAKE THE SHARD') === 'kill5' &&
        CV.voiceKeyFor('THE SHARD WAKES') === 'wakes' &&
@@ -3345,7 +3349,7 @@ function bootFresh(storageData, glMode, search) {
   // real sampled stems: embedded mp3 loops, bar-accurate, crossfade
   {
     const block = html.match(/var STEMS=\{([\s\S]*?)\};/)[1];
-    const names2 = ['quiet', 'drums', 'riff', 'melody'];
+    const names2 = ['quiet', 'drums', 'riff', 'melody', 'toms', 'grinder'];
     let stemOk = true, totalKb = 0;
     for (const nm of names2) {
       const m = block.match(new RegExp(nm + ":'([A-Za-z0-9+/=]+)'"));
@@ -3357,25 +3361,47 @@ function bootFresh(storageData, glMode, search) {
         (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
       if (!sync || buf.length < 50000) stemOk = false;
     }
-    ok(stemOk, '4 sampled stems embedded as mp3 (' +
+    ok(stemOk, '6 sampled stems embedded as mp3 (' +
        Math.round(totalKb) + 'KB raw)');
     const riffBuf = Buffer.from(
       block.match(/riff:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
     ok(createHash('sha256').update(riffBuf).digest('hex')
          .startsWith('624db2bfd1836363'),
        'riff stem is the octave-down rhythm guitar render');
+    const drumBuf = Buffer.from(
+      block.match(/drums:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
+    ok(createHash('sha256').update(drumBuf).digest('hex')
+         .startsWith('a568454cd1efd285'),
+       'drum stem is the BIG render with supplied kick sample');
     const st = CV.audio.state();
     ok(Math.abs(st.stemLoop - 16 * 60 / 118) < 0.001 &&
-       st.stemNames.join() === 'quiet,drums,riff,melody',
+       st.stemNames.join() === 'quiet,drums,riff,melody,toms,grinder',
        'stem loops 4 bars at 118 BPM = ' + st.stemLoop + 's');
     CV.audio.setIntensity(0.08); CV.audio.update(0.016);
     const low = CV.audio.state().stemLevels;
     CV.audio.setIntensity(0.95); CV.audio.update(0.016);
     const high = CV.audio.state().stemLevels;
     ok(low.quiet > 0.8 && low.riff === 0 && low.drums === 0 &&
-       high.riff > 0.9 && high.drums > 0.9 &&
+       high.riff > 0.9 && high.drums > high.riff &&
+       low.toms > 0.5 && low.grinder === 0 &&
+       high.toms === 0 && high.grinder > 0.5 &&
        high.quiet < low.quiet,
-       'intensity crossfades quiet to drums+riff stems');
+       'intensity crossfades quiet to drums+riff, drums over riff');
+    // menu/end screens: quiet + toms only, combat stems silent
+    const savedMode = CV.G.mode;
+    CV.G.mode = 'menu';
+    for (let i = 0; i < 40; i++) CV.audio.update(0.1);
+    const menuLv = CV.audio.state().stemLevels;
+    ok(menuLv.quiet > 0.8 && menuLv.toms > 0.5 &&
+       menuLv.drums === 0 && menuLv.riff === 0 &&
+       menuLv.grinder === 0 && menuLv.melody === 0,
+       'menu music is quiet stem plus tom loop only');
+    CV.G.mode = 'dead';
+    for (let i = 0; i < 40; i++) CV.audio.update(0.1);
+    const deadLv = CV.audio.state().stemLevels;
+    ok(deadLv.quiet > 0.8 && deadLv.toms > 0.5 && deadLv.riff === 0,
+       'death screen returns to quiet music');
+    CV.G.mode = savedMode;
   }
   // soundtrack off stops scheduling, SFX still work
   CV.setSetting('music', false);

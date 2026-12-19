@@ -2123,6 +2123,113 @@ function bootFresh(storageData, glMode, search) {
   CV.setCritRoll(null);
 }
 
+
+// 2g3. infighting + readability panel
+{
+  CV.setLightningRoll(() => 0.9);
+  CV.setCritRoll(() => 0.9); /* no crit unless forced */
+  // brute A fireball hits brute B, B aggroes A and fights back
+  aiReset();
+  {
+    const a = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 16);
+    const b = placeBrute(CV.enemies[1], arenaSpot.x, arenaSpot.z - 8);
+    a.hp = 20; b.hp = 20; a.state = 'chase'; b.state = 'chase';
+    a.target = b;
+    a.throwKind = 'normal'; CV.throwFireballs(a);
+    for (let i = 0; i < 90 && b.hp === 20; i++) CV.update(1 / 60);
+    ok(b.hp === 18 && b.target === a,
+       'enemy fireball 2 damage, victim aggroes attacker (hp ' + b.hp + ')');
+    b.throwCool = 0;
+    for (let i = 0; i < 300 && a.hp === 20; i++) CV.update(1 / 60);
+    ok(a.hp < 20, 'infighting brute damages its attacker back');
+    CV.damageEnemy(b, 1, {});
+    ok(b.target === null, 'player damage steals aggro back to player');
+  }
+  // mortar splash hurts enemies, no kill credit, drops still spawn
+  aiReset();
+  {
+    const m = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 20);
+    const b = placeBrute(CV.enemies[1], arenaSpot.x, arenaSpot.z - 9);
+    m.elite = 'mortar'; m.hp = 20; b.hp = 20; m.target = b;
+    m.throwKind = 'mortar'; CV.throwFireballs(m);
+    for (let i = 0; i < 240 && b.hp === 20; i++) CV.update(1 / 60);
+    ok(b.hp === 17 && b.target === m,
+       'mortar splash 3 damage to enemy, aggroes mortar');
+    m.elite = '';
+    const kills0 = CV.G.kills, drops0 = CV.healthDrops.length;
+    CV.damageEnemy(b, 99, { attacker: m });
+    ok(!b.alive && CV.G.kills === kills0 &&
+       CV.healthDrops.length === drops0 + 1,
+       'infight kill: no player credit, orb still drops');
+  }
+  // mini vs brute infight
+  aiReset();
+  {
+    const brute = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 6);
+    brute.hp = 20; brute.state = 'chase';
+    const mini = CV.spawnMiniAt(arenaSpot.x, arenaSpot.z - 9);
+    mini.state = 'chase'; mini.target = brute;
+    for (let i = 0; i < 360 && brute.hp === 20; i++) CV.update(1 / 60);
+    ok(brute.hp < 20, 'mini lunges brute in infight (hp ' + brute.hp + ')');
+  }
+  // shield blocks frontal enemy fireball, chips
+  aiReset();
+  {
+    const a = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 16);
+    const b = placeBrute(CV.enemies[1], arenaSpot.x, arenaSpot.z - 8);
+    a.hp = 20; b.hp = 20; b.elite = 'shield';
+    b.shieldHp = 6; b.shieldBroken = false; b.state = 'chase';
+    b.shieldYaw = Math.atan2(a.x - b.x, -(a.z - b.z));
+    b.target = a; b.throwCool = 999; a.throwCool = 999;
+    a.target = b; a.throwKind = 'normal'; CV.throwFireballs(a);
+    for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
+    ok(b.hp === 20 && b.shieldHp === 5,
+       'shield blocks frontal enemy fireball, chips');
+    b.elite = '';
+  }
+  CV.setLightningRoll(null);
+  CV.setCritRoll(null);
+}
+
+
+// 2g4. shard speed boost
+{
+  aiReset();
+  const x0 = CV.player.x, z0 = CV.player.z;
+  CV.setYaw(0); CV.keys['w'] = true;
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  const base = Math.hypot(CV.player.x - x0, CV.player.z - z0);
+  aiReset();
+  CV.G.speedBoostT = 10;
+  const x1 = CV.player.x, z1 = CV.player.z;
+  CV.setYaw(0); CV.keys['w'] = true;
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  const boosted = Math.hypot(CV.player.x - x1, CV.player.z - z1);
+  ok(boosted > base * 1.3 && boosted < base * 1.5,
+     'speed boost x1.4 run speed (' + base.toFixed(1) + ' to ' +
+     boosted.toFixed(1) + 'u in 1s)');
+  // refresh does not compound, expiry at 10s
+  CV.teleport(x1, z1); CV.setYaw(0);
+  CV.G.speedBoostT = 10;
+  const x2 = CV.player.x, z2 = CV.player.z;
+  CV.keys['w'] = true;
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  const again = Math.hypot(CV.player.x - x2, CV.player.z - z2);
+  ok(Math.abs(again - boosted) < 1.5, 'boost refresh does not compound');
+  for (let i = 0; i < 60 * 10; i++) CV.update(1 / 60);
+  ok(CV.G.speedBoostT <= 0, 'speed boost expires after 10s');
+  // shard collect triggers boost
+  aiReset();
+  const c = CV.crystals[0];
+  CV.teleport(c.x, c.z);
+  CV.update(1 / 60);
+  ok(CV.G.got === 1 && CV.G.speedBoostT > 9,
+     'collecting a shard gives 10s speed boost');
+}
+
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
 {
   const counts = {};
@@ -2610,6 +2717,14 @@ aiReset();
   CV.render();
 }
 writePng('frame-weapons.png');
+
+// portrait win screen: solid panel, legible text
+aiReset();
+CV.setViewport(393, 852);
+CV.G.mode = 'won'; CV.G.got = 10; CV.G.kills = 37; CV.G.timer = 754;
+CV.render();
+writePng('frame-win-portrait.png');
+CV.setViewport(1280, 720);
 
 // shader previews (software approximation, node has no GLSL):
 // portal menu + settings panel, tall aspect

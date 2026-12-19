@@ -53,6 +53,9 @@ Open `index.html`, or play the GitHub Pages build.
   on death, and mortar brutes lob arcing fireballs over tree cover
   onto a marked landing spot (splash 8, move off the marker). Shard brutes have a 25% chance of respawning about
   20 seconds after you kill them, and the roll repeats each death.
+  Collecting a shard also gives a 10 second speed boost (x1.4 run
+  speed, SPEED bar in the HUD, refreshes on the next shard, never
+  stacks).
   A respawned brute rolls speed fresh from stock: 50% chance 25%
   slower (bulkier, darker), 10% chance 50% faster (leaner, ember
   trail), otherwise stock. Fire rate, windup and fireball speed
@@ -106,7 +109,12 @@ Open `index.html`, or play the GitHub Pages build.
   longer windup), up to four throwers at once, but every
   throw is telegraphed, nothing homes, and terrain blocks fireballs,
   so cover works. Up close they lunge instead. Lose them and they
-  search your last known spot, then head home. They path around
+  search your last known spot, then head home. Brutes infight:
+  fireballs, mortar splash and lunges hurt other enemies too, and
+  the victim turns on its attacker until one dies or you damage it
+  (your damage steals aggro back). Infight kills give you no kill
+  credit, but orbs and ammo still drop, so baiting crossfire pays.
+  They path around
   slopes, trees and lava instead of getting stuck.
 - The sky is a clear blood-orange gradient with light smoke. The
   valley sits dark, and periodic lightning flickers and lifts

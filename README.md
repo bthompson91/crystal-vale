@@ -18,7 +18,8 @@ Open `index.html`, or play the GitHub Pages build.
 
 - Desktop: WASD or arrows to move, mouse to look, click to fire,
   Space to jump (twice for double jump), Shift to dash, R to reload,
-  1-7 to switch guns, Q/E or mouse wheel to cycle, M to mute.
+  F or V to melee, 1-7 to switch guns, Q/E or mouse wheel to cycle,
+  M to mute.
 - Touch: left stick to move, drag right side to look, FIRE, JUMP, DASH
   and WEAPON buttons.
 - Jumping goes higher and launches you forwards a little, even from
@@ -37,6 +38,21 @@ Open `index.html`, or play the GitHub Pages build.
   they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
+- Glory kills: a brute, elite or mini at 1 HP or under a quarter
+  health slumps flashing for 3 seconds, defenceless. Get within
+  about 3 metres (GLORY KILL prompt) and press fire, F/V, or the
+  FIRE button to lunge in and finish it: brief hitstop, gore burst,
+  half a second untouchable, counts toward the shard lock, and it
+  drops a +12 health orb instead of the usual +6. Let the stagger
+  expire and it recovers to 2 HP and cannot stagger again for
+  5 seconds.
+- Seven jump pads sit spread up the valley: dark basalt rings with
+  glowing runes. Step on one and it launches you up about 5.3 units
+  (near three times jump height) and forwards in your move
+  direction, or facing if standing still. Air control and your
+  double jump stay live, landing costs nothing, and the pad only
+  rearms once you step off it. Brutes do not use them. Handy for
+  snatching a shard at the top of its bob, or escaping a wave.
 - Collect all 10 blood shards. Shards float up and down on a 2.4
   second cycle, each out of phase with the others: grab one when it
   sinks into reach (it glows bright and shimmers), or jump to snatch
@@ -213,7 +229,11 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: touch buttons and joystick drawn as pixel plates in the HUD
+Latest: glory kills and jump pads, seven seeded launch rings per
+valley. Before
+that: balance pack, floating timing shards, hit-slow, intercept
+spawns, shard kill-lock, bounce off brutes and trees. Before that:
+touch buttons and joystick drawn as pixel plates in the HUD
 buffer, same pixel font and stepped edges as the HUD, DOM buttons are
 transparent hit areas. Before that: weapons and ammo spawn close to
 the player with a second pointer to the nearest pickup. Before that:

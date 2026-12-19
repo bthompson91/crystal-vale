@@ -229,6 +229,7 @@ function bankPoint(z,off){return {x:clamp(riverX(z)+off,14,MAP-15),z:z};}
 var SPAWN={x:141,z:222};
 var CRYSTAL_SPOTS=[],ENEMY_SPOTS=[],HEALTH_SPOTS=[];
 var trees=[],crystals=[],enemies=[],healthPickups=[],healthDrops=[];
+var jumpPads=[];
 function heightAt(x,z){
   x=clamp(x,0,MAP-1.001);z=clamp(z,0,MAP-1.001);
   var xi=x|0,zi=z|0,xf=x-xi,zf=z-zi,i=zi*MAP+xi;
@@ -395,6 +396,55 @@ function buildWorld(seed){
       active:true,respawnT:0,amount:25});
   });
   healthDrops.length=0;
+  /* jump pads: 7 per valley, own rng stream so existing seed
+     layouts stay put. Bands spread them up the valley, dry flat
+     ground only, clear of trunks, shards and spawn. */
+  jumpPads.length=0;
+  var padRng=mulberry(WORLD_SEED^0x51ab3c9d);
+  for(var pi=0;pi<7;pi++){
+    var zc=200-pi*24,pad=null;
+    for(var relax=0;relax<4&&!pad;relax++){
+      for(var pt=0;pt<500&&!pad;pt++){
+        var pz2=zc+(padRng()-0.5)*20;
+        var psd=padRng()<0.5?-1:1;
+        var pc=bankPoint(pz2,psd*(9+padRng()*18));
+        var ph2=heightAt(pc.x,pc.z);
+        if(ph2<WATER+0.55||ph2>10.5)continue;
+        var slope2=Math.max(
+          Math.abs(heightAt(pc.x+2,pc.z)-ph2),
+          Math.abs(heightAt(pc.x-2,pc.z)-ph2),
+          Math.abs(heightAt(pc.x,pc.z+2)-ph2),
+          Math.abs(heightAt(pc.x,pc.z-2)-ph2));
+        if(slope2>1.4+relax*0.5)continue;
+        if(!spotOk(pc.x,pc.z,[SPAWN],14))continue;
+        if(!spotOk(pc.x,pc.z,CRYSTAL_SPOTS,9-relax*1.5))continue;
+        if(!spotOk(pc.x,pc.z,ENEMY_SPOTS,6))continue;
+        if(!spotOk(pc.x,pc.z,jumpPads,30-relax*6))continue;
+        var treeClear=true;
+        for(var ti=0;ti<trees.length;ti++){
+          var tdx=pc.x-trees[ti].x,tdz=pc.z-trees[ti].z;
+          var need=0.95+0.55*trees[ti].s+2.4-relax*0.4;
+          if(tdx*tdx+tdz*tdz<need*need){treeClear=false;break;}
+        }
+        if(!treeClear)continue;
+        pad={x:pc.x,z:pc.z,y:ph2,coolT:0,armed:true,phase:pi*0.9};
+      }
+    }
+    if(!pad){ /* deterministic fallback scan, dry ground wins */
+      var bestD=-1;
+      for(var gz=24;gz<MAP-24;gz+=4)for(var gx=24;gx<MAP-24;gx+=4){
+        var gh=heightAt(gx,gz);
+        if(gh<WATER+0.55||gh>10.5)continue;
+        var md=1e9;
+        jumpPads.forEach(function(q){
+          var qd=(gx-q.x)*(gx-q.x)+(gz-q.z)*(gz-q.z);
+          if(qd<md)md=qd;});
+        if(md>bestD){bestD=md;
+          pad={x:gx,z:gz,y:gh,coolT:0,armed:true,phase:pi*0.9};}
+      }
+    }
+    jumpPads.push(pad);
+  }
   SPAWN_YAW=Math.atan2(CRYSTAL_SPOTS[0].x-SPAWN.x,
     -(CRYSTAL_SPOTS[0].z-SPAWN.z));
   buildPathGrid();
@@ -444,7 +494,8 @@ function applyEscalation(){
   enemies.forEach(function(e){
     if(!e.alive)return;
     var want=e.mini?(G.got>=4?1:0):escHpBonus();
-    if(want>(e.hpBonus||0)){e.hp+=want-(e.hpBonus||0);e.hpBonus=want;}
+    if(want>(e.hpBonus||0)){e.hp+=want-(e.hpBonus||0);
+      e.maxHp=(e.maxHp||e.hp)+(want-(e.hpBonus||0));e.hpBonus=want;}
     refreshEnemySpeed(e);
   });
 }
@@ -481,7 +532,7 @@ function updateRespawns(dt){
   }
 }
 function initEnemy(e){
-  e.x=e.homeX;e.z=e.homeZ;e.hp=eliteHp(e);
+  e.x=e.homeX;e.z=e.homeZ;e.hp=eliteHp(e);e.maxHp=e.hp;e.gloryCool=0;
   e.hpBonus=e.mini?(G.got>=4?1:0):escHpBonus();
   e.alive=true;e.flash=0;e.cool=0;
   e.state='idle';e.stateT=0;e.vx=0;e.vz=0;
@@ -646,6 +697,15 @@ var HEALTH_SPR=[ /* health vial, red cross on bone */
 ".kssdssk.",
 ".kkssskk.",
 "..kkkkk.."];
+var PAD_SPR=[ /* jump pad: basalt ring, glowing runes, flat disc */
+"....kkkkkkkk....",
+"..kkCCCCCCCCkk..",
+".kCCooCCCCooCCk.",
+"kCCooCCaaCCooCCk",
+"kCCooCCaaCCooCCk",
+".kCCooCCCCooCCk.",
+"..kkCCCCCCCCkk..",
+"....kkkkkkkk...."];
 var GLOW_SPR=[ /* windup claw glow */
 ".aaa.",
 "ahhha",
@@ -826,7 +886,7 @@ var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,regenAcc:0,sinceHurt:99,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
-  blood:0,critFx:0,dashFx:0,speedBoostT:0,slowT:0,slowMul:1,slowMax:0.8,lockLeft:0,lockTotal:0,bounceT:0,bounceCool:0};
+  blood:0,critFx:0,dashFx:0,speedBoostT:0,slowT:0,slowMul:1,slowMax:0.8,lockLeft:0,lockTotal:0,bounceT:0,bounceCool:0,hitstop:0,gloryInvulnT:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dashCharges:1,dvx:0,dvz:0,dashWas:false};
@@ -865,6 +925,35 @@ function shardInReach(c){
   var d=shardCenterY(c)-(heightAt(player.x,player.z)+player.yOff);
   return d<=SHARD_REACH&&d>=-1.2;
 }
+/* jump pads: vy 14 against gravity 18.5 apexes about 5.3u,
+   near 3x the 1.82u jump, clears trunks and brute bodies.
+   Forward launch 7 u/s in move direction, else facing. Air
+   control and the double jump stay live after launch. One
+   second cooldown, and the pad only rearms once you leave it,
+   so standing on it never retriggers. Player only. */
+var PAD_R=1.6,PAD_VY=14,PAD_FWD=7,PAD_COOL=1;
+function updateJumpPads(dt,dirX,dirZ){
+  for(var i=0;i<jumpPads.length;i++){
+    var p=jumpPads[i];
+    if(p.coolT>0)p.coolT-=dt;
+    var dx=player.x-p.x,dz=player.z-p.z;
+    var d2=dx*dx+dz*dz;
+    if(d2>(PAD_R+0.4)*(PAD_R+0.4)){p.armed=true;continue;}
+    if(!p.armed||p.coolT>0)continue;
+    if(d2>PAD_R*PAD_R)continue;
+    if(!player.grounded&&player.yOff>0.5)continue;
+    if(player.vy>2)continue; /* rising through it is not a step */
+    p.armed=false;p.coolT=PAD_COOL;
+    player.vy=PAD_VY;player.grounded=false;
+    player.airJumps=0; /* double jump still available */
+    player.lvx=dirX*PAD_FWD;player.lvz=dirZ*PAD_FWD;
+    G.dashFx=Math.max(G.dashFx,0.9); /* speed lines on launch */
+    G.recoil=Math.max(G.recoil,0.5);
+    sfx('pad',p.x,p.z);
+    spawnParticles(p.x,p.y+0.3,p.z,14,12,3);
+    spawnParticles(p.x,p.y+0.3,p.z,1,8,3);
+  }
+}
 function syncDashBtn(){
   if(!dashBtnEl||!dashBtnEl.classList)return;
   if(player.dashCharges<=0)dashBtnEl.classList.add('cool');
@@ -884,7 +973,9 @@ function resetRun(){
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.regenAcc=0;G.sinceHurt=99;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;G.blood=0;G.critFx=0;G.dashFx=0;
   G.speedBoostT=0;G.slowT=0;G.slowMul=1;G.lockLeft=0;G.lockTotal=0;G.bounceT=0;G.bounceCool=0;
+  G.hitstop=0;G.gloryInvulnT=0;
   crystals.forEach(function(c){c.taken=false;c.inReach=false;});
+  jumpPads.forEach(function(p){p.coolT=0;p.armed=true;});
   enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
   nextEnemyId=enemies.length;
   enemies.forEach(function(e){initEnemy(e);});
@@ -1172,6 +1263,24 @@ function sfx(name,x,z){
     T(300,90,0.2,'sine',0.12);
   }else if(name==='dashReady'){
     T(660,990,0.09,'sine',0.08);
+  }else if(name==='gloryReady'){
+    T(392,392,0.14,'square',0.07,{delay:true,prio:1});
+    T(587,587,0.18,'square',0.07,{when:t+0.1,delay:true,prio:1});
+  }else if(name==='glory'){
+    /* crunch, rip, bone cracks, thump */
+    N(0.32,0.55,900,90,'lowpass',{q:1.5,prio:3});
+    N(0.45,0.34,500,3400,'bandpass',{q:1.8,prio:3,attack:0.06});
+    [0,0.07,0.15].forEach(function(off,i){
+      N(0.05,0.3,2600-i*500,900,'bandpass',
+        {when:t+off,q:5,prio:3});});
+    T(110,34,0.45,'sine',0.65,{prio:3});
+    duckMusic();addHeat(0.2);
+  }else if(name==='pad'){
+    /* spring boing plus launch whoosh */
+    T(160,760,0.34,'sine',0.34,{prio:2});
+    T(320,1520,0.3,'triangle',0.14,{prio:2});
+    T(90,240,0.2,'sine',0.3,{prio:2});
+    N(0.42,0.26,600,4200,'bandpass',{q:1.3,prio:2});
   }else if(name==='bounce'){
     N(0.14,0.32,420,120,'lowpass',{prio:2});
     T(120,52,0.18,'sine',0.34,{prio:2});
@@ -1703,7 +1812,18 @@ function damageEnemy(e,dmg,opts){
     alertEnemy(e,player.x,player.z);
   }
   if(e.hp>0){
-    e.state='stagger';e.stateT=0.3;e.windupKind='';e.throwKind='';
+    /* glory stagger: at 1 HP or under a quarter health the brute
+       slumps for 3s, flashing, defenceless. Finish it up close
+       for a fat health orb. Expiry recovers it to 2 HP and it
+       cannot re-stagger for 5s. */
+    if(e.state!=='glory'&&e.state!=='materialise'&&
+       (e.gloryCool||0)<=0&&
+       (e.hp<=1||e.hp<=(e.maxHp||3)*0.25)){
+      e.state='glory';e.stateT=3;e.windupKind='';e.throwKind='';
+      e.vx=0;e.vz=0;sfx('gloryReady',e.x,e.z);
+    }else if(e.state!=='glory'){
+      e.state='stagger';e.stateT=0.3;e.windupKind='';e.throwKind='';
+    }
   }
   var by=heightAt(e.x,e.z)+1.3;
   spawnParticles(e.x,by,e.z,1,8,4);
@@ -1733,13 +1853,19 @@ function damageEnemy(e,dmg,opts){
         if(near)m.target=near;
       });
       showToast('SPLITTER BURSTS');
+      if(opts.glory){
+        healthDrops.push({x:e.x,z:e.z,y:heightAt(e.x,e.z),t:0,amount:12});
+        dropAmmo(e);
+      }
     }else{
-      healthDrops.push({x:e.x,z:e.z,y:heightAt(e.x,e.z),t:0,amount:6});
+      healthDrops.push({x:e.x,z:e.z,y:heightAt(e.x,e.z),t:0,
+        amount:opts.glory?12:6});
       dropAmmo(e);
     }
     spawnParticles(e.x,by,e.z,13,20,6);
     spawnParticles(e.x,by,e.z,1,10,5);
-    if(e.elite!=='splitter')
+    if(opts.glory)showToast('GLORY KILL');
+    else if(e.elite!=='splitter')
       showToast(e.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
     if(wokeShard){showToast('THE SHARD WAKES');sfx('shardTick',player.x,player.z);}
   }else{sfx('hit',e.x,e.z);addHeat(0.06);}
@@ -1783,8 +1909,52 @@ function spawnPshot(kind,speed){
     vx:Math.sin(player.yaw)*speed,vy:0,
     vz:-Math.cos(player.yaw)*speed,life:4});
 }
+/* glory kill: staggered enemy within 3.2u, fire or F/V finishes
+   it. Lunge in, 0.15s hitstop, gore burst, 0.5s i-frames,
+   counts as your kill for the shard lock, drops a +12 orb. */
+var GLORY_RANGE=3.2;
+function gloryTarget(){
+  var best=null,bd=GLORY_RANGE*GLORY_RANGE;
+  enemies.forEach(function(e){
+    if(!e.alive||e.state!=='glory')return;
+    var dx=e.x-player.x,dz=e.z-player.z,d2=dx*dx+dz*dz;
+    if(d2<bd){bd=d2;best=e;}
+  });
+  return best;
+}
+function tryGloryKill(){
+  if(G.mode!=='playing')return false;
+  var e=gloryTarget();
+  if(!e)return false;
+  var dx=e.x-player.x,dz=e.z-player.z;
+  var d=Math.max(0.001,Math.sqrt(dx*dx+dz*dz));
+  if(d>1.3){ /* lunge to arm's length */
+    player.x=e.x-dx/d*1.3;player.z=e.z-dz/d*1.3;
+  }
+  player.yawRaw=Math.atan2(dx,-dz);player.yaw=snappedYaw();
+  G.hitstop=0.15;G.gloryInvulnT=0.5;G.fireT=Math.max(G.fireT,0.35);
+  G.recoil=1;G.blood=clamp(G.blood+0.35,0,1);
+  G.dashFx=Math.max(G.dashFx,0.6);
+  sfx('glory',e.x,e.z);
+  var gy=heightAt(e.x,e.z)+1.2;
+  spawnParticles(e.x,gy,e.z,1,26,7);
+  spawnParticles(e.x,gy,e.z,13,16,6);
+  spawnParticles(e.x,gy,e.z,3,10,5);
+  damageEnemy(e,999,{glory:true,ignoreShield:true});
+  return true;
+}
+function meleeAttack(){
+  if(G.mode!=='playing'||G.fireT>0)return;
+  if(tryGloryKill())return;
+  G.fireT=0.4;G.recoil=0.8;sfx('lunge');
+  alertBrutes(player.x,player.z,10);
+  shotSeq++;
+  hitscanShot(player.yaw,2,shotSeq,2.8);
+}
 function fire(){
-  if(G.mode!=='playing'||G.fireT>0||G.reloadT>0)return;
+  if(G.mode!=='playing')return;
+  if(tryGloryKill())return; /* FIRE plate finishes staggered foes */
+  if(G.fireT>0||G.reloadT>0)return;
   var w=WEAPONS[curW];
   shotSeq++;
   if(curW===7){ /* fists: short range, 2 damage, fast swing */
@@ -1992,6 +2162,7 @@ function updateWeapons(dt){
 function damagePlayer(n,quiet,crit){
   if(G.mode!=='playing')return;
   if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
+  if(!quiet&&G.gloryInvulnT>0)return; /* glory kill i-frames */
   G.health-=n;G.hurt=0.45;G.sinceHurt=0;addHeat(0.18);
   /* hit-slow: a hit bogs you down, crits worse. Refresh takes the
      stronger slow and the longer timer, never compounds. Lava
@@ -2039,6 +2210,8 @@ function collideTreesPlayer(){
   for(var i=0;i<trees.length;i++){
     var t=trees[i],dx=player.x-t.x,dz=player.z-t.z;
     if(dx>2.2||dx<-2.2||dz>2.2||dz<-2.2)continue;
+    /* height gate: a pad launch (apex 5.3u) clears the trunk */
+    if(heightAt(player.x,player.z)+player.yOff-t.y>3.4)continue;
     var r=treeRadius(t),d2=dx*dx+dz*dz;
     if(d2<r*r){
       if(d2<0.0001){player.x=t.x+r;continue;}
@@ -2678,6 +2851,7 @@ function updateEnemies(dt,eyeY){
     }
     var edt=dt+(e.aiAcc||0);e.aiAcc=0;dt=edt;
     if(e.flash>0)e.flash-=dt;
+    if(e.gloryCool>0)e.gloryCool-=dt;
     if(e.cool>0)e.cool-=dt;
     if(e.throwCool>0)e.throwCool-=dt;
     var tp=targetPos(e),tgtX=tp.x,tgtZ=tp.z;
@@ -2705,6 +2879,14 @@ function updateEnemies(dt,eyeY){
       if(e.stateT<=0){
         e.state='alert';e.stateT=0.22;
         e.lastX=tgtX;e.lastZ=tgtZ;e.loseT=0;
+      }
+    }else if(e.state==='glory'){
+      /* slumped and defenceless: no move, no attack, 3s window */
+      e.stateT-=dt;
+      e.vx*=Math.max(0,1-dt*8);e.vz*=Math.max(0,1-dt*8);
+      if(e.stateT<=0){
+        e.hp=Math.max(e.hp,2);e.gloryCool=5;
+        e.state='chase';e.throwCool=Math.max(e.throwCool,0.6);
       }
     }else if(e.state==='stagger'){
       e.stateT-=dt;
@@ -2858,6 +3040,10 @@ function updateEnemies(dt,eyeY){
 }
 
 function update(dt){
+  if(G.hitstop>0&&G.mode==='playing'){
+    G.hitstop-=dt;dt*=0.12; /* glory kill hitstop */
+  }
+  if(G.gloryInvulnT>0)G.gloryInvulnT-=dt;
   G.time+=dt;G.tick++;
   updateMusic(dt);
   G.blood=Math.max(0,G.blood-dt*0.22);
@@ -3002,6 +3188,11 @@ function update(dt){
       player.yOff=0;player.vy=0;player.grounded=true;
       player.airJumps=0;}
   }
+  /* jump pads launch up plus forwards, move dir else facing */
+  var padDx=fx*fwd+rx*str,padDz=fz*fwd+rz*str;
+  var padDl=Math.sqrt(padDx*padDx+padDz*padDz);
+  if(padDl<0.05){padDx=fx;padDz=fz;padDl=1;}
+  updateJumpPads(dt,padDx/padDl,padDz/padDl);
   /* lava burns 3 HP per second while your feet are in it */
   var feetH=heightAt(player.x,player.z)+player.yOff;
   if(feetH<WATER){
@@ -3321,6 +3512,14 @@ function render(){
     var t=trees[i];
     pushBB(t.x,t.z,t.y,3.4*t.s,5.2*t.s,0,0,i,0);
   }
+  for(i=0;i<jumpPads.length;i++){
+    var jp=jumpPads[i];
+    var jpPulse=1+Math.sin(G.time*5+jp.phase)*0.09;
+    /* ground glow plus pulsing rune disc, readable at distance */
+    pushBB(jp.x,jp.z,jp.y+0.1,4.4*jpPulse,1.7*jpPulse,10,6,700+i,0);
+    pushBB(jp.x,jp.z,jp.y+0.18,3.6*jpPulse,1.5*jpPulse,20,
+      jp.armed?5:7,720+i,0);
+  }
   for(i=0;i<crystals.length;i++){
     var c=crystals[i];
     if(c.taken)continue;
@@ -3339,9 +3538,14 @@ function render(){
   for(i=0;i<enemies.length;i++){
     var e=enemies[i];
     if(!e.alive)continue;
-    var eFlash=e.flash>0?1:
-      ((e.state==='windup'||e.state==='materialise')?2:
-      (e.mini?4:(e.speedMul<0.9?3:(e.speedMul>1.4?4:0))));
+    var eFlash;
+    if(e.state==='glory')eFlash=Math.sin(G.time*11+i)>0?2:5;
+    else if(e.flash>0)eFlash=1;
+    else if(e.state==='windup'||e.state==='materialise')eFlash=2;
+    else if(e.mini)eFlash=4;
+    else if(e.speedMul<0.9)eFlash=3;
+    else if(e.speedMul>1.4)eFlash=4;
+    else eFlash=0;
     /* slow mutant bulkier, fast mutant leaner, mini half height */
     var eW=e.mini?0.95:(e.elite==='shield'?2.3:(e.elite==='splitter'?2.3:
       (e.elite==='mortar'?2.0:(e.speedMul<0.9?2.15:
@@ -3360,7 +3564,13 @@ function render(){
         eType=e.shieldHp<=2?13:(sRel<-0.35?11:(sRel>0.35?12:7));
       }
     }
+    if(e.state==='glory')eH*=0.72; /* kneeling slump */
     pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,eType,eFlash,i,e.phase);
+    if(e.state==='glory'){
+      var gPulse2=0.55+Math.sin(G.time*9+i)*0.14;
+      pushBB(e.x,e.z,heightAt(e.x,e.z)+eH+0.25,gPulse2,gPulse2,
+        4,0,800+i,0);
+    }
     if(e.state==='windup'&&e.windupKind==='fire'){
       /* raised claw glow, grows through the windup */
       var grx=Math.cos(e.yaw),grz=Math.sin(e.yaw);
@@ -3451,6 +3661,7 @@ function render(){
     else if(bbType[j]===17)spr=SOUL_SPR;
     else if(bbType[j]===18)spr=ORB_SPR;
     else if(bbType[j]===19)spr=HEALTH_SPR;
+    else if(bbType[j]===20)spr=PAD_SPR;
     else if(bbType[j]===8)spr=SPLIT_SPR;
     else if(bbType[j]===9)spr=MORTAR_SPR;
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
@@ -3943,6 +4154,16 @@ function drawViewmodelAndHud(){
       rect(cx+o[0],cy+o[1],3,1,15);
       rect(cx+o[0]+(o[0]<0?0:2),cy+o[1]+(o[1]<0?1:-1),1,2,15);
     });
+  }
+  /* glory prompt when a staggered foe is in finisher range */
+  if(G.mode==='playing'&&gloryTarget()){
+    var gTxt='GLORY KILL',gSc=Math.max(1,s);
+    var gW=textW(gTxt,gSc)+12,gX=Math.round(W/2-gW/2);
+    var gY=cy+arm+10;
+    rect(gX,gY,gW,5*gSc+8,0);
+    rect(gX,gY+gSc*5+7,gW,1,1);
+    drawText(W/2,gY+4,gTxt,gSc,
+      Math.sin(G.time*10)>0?14:15,'c');
   }
   /* HUD top bar */
   rect(0,0,W,L.barH,0);rect(0,L.barH,W,1,1);
@@ -4491,6 +4712,7 @@ window.addEventListener('keydown',function(ev){
   if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0)ev.preventDefault();
   if(k==='n'&&G.mode!=='playing'){newValley();return;}
   if(k==='r')startReload();
+  if(k==='f'||k==='v')meleeAttack();
   if(k>='1'&&k<='7')switchWeapon(k.charCodeAt(0)-49);
   if(k==='q')cycleWeapon(-1);
   if(k==='e')cycleWeapon(1);
@@ -4652,6 +4874,10 @@ function frame(ts){
 requestAnimationFrame(frame);
 window.CrystalVale={
   G:G,player:player,crystals:crystals,enemies:enemies,trees:trees,
+  jumpPads:jumpPads,padTiming:{r:PAD_R,vy:PAD_VY,fwd:PAD_FWD,
+    cool:PAD_COOL},
+  gloryTarget:gloryTarget,tryGloryKill:tryGloryKill,
+  meleeAttack:meleeAttack,gloryRange:GLORY_RANGE,
   healthPickups:healthPickups,healthDrops:healthDrops,
   spawn:SPAWN,crystalSpots:CRYSTAL_SPOTS,enemySpots:ENEMY_SPOTS,
   healthSpots:HEALTH_SPOTS,buildWorld:buildWorld,newValley:newValley,

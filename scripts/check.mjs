@@ -366,6 +366,7 @@ function isolate() {
   CV.healthPickups.forEach(h => h.active = false);
   CV.healthDrops.length = 0;
   CV.trees.forEach(t => { t.x = home.x; t.z = home.z + 60; });
+  CV.jumpPads.forEach(p => { p.x = home.x; p.z = home.z + 60; });
   CV.teleport(home.x, home.z); CV.setYaw(0);
 }
 function snapBuf() { return Uint32Array.from(CV.buf32); }
@@ -2656,6 +2657,179 @@ function bootFresh(storageData, glMode, search) {
      'bounce separates player from brute');
 }
 
+// 2g8. jump pads: seeded placement, launch, cooldown, rearm
+{
+  const P = CV.padTiming;
+  ok(P.vy === 14 && P.fwd === 7 && P.cool === 1 && P.r === 1.6,
+     'pad launch vy 14, forward 7, cooldown 1s, radius 1.6');
+  ok(CV.jumpPads.length === 7, '7 jump pads per valley');
+  ok(CV.jumpPads.every(p => p.y > 1.7 &&
+     Math.abs(CV.heightAt(p.x, p.z) - p.y) < 0.01),
+     'pads on dry ground at terrain height');
+  let treeClear = true;
+  for (const p of CV.jumpPads) for (const t of CV.trees) {
+    const d = Math.hypot(p.x - t.x, p.z - t.z);
+    if (d < CV.treeRadius(t) + 1.0) treeClear = false;
+  }
+  ok(treeClear, 'pads clear of tree trunks');
+  let minSep = 1e9;
+  for (let i = 0; i < CV.jumpPads.length; i++)
+    for (let j = i + 1; j < CV.jumpPads.length; j++)
+      minSep = Math.min(minSep, Math.hypot(
+        CV.jumpPads[i].x - CV.jumpPads[j].x,
+        CV.jumpPads[i].z - CV.jumpPads[j].z));
+  ok(minSep > 12, 'pads spread, min separation ' + minSep.toFixed(1) + 'u');
+  // seeded: same seed same pads, other seed moves them
+  const snap = () => CV.jumpPads.map(p =>
+    p.x.toFixed(2) + ',' + p.z.toFixed(2)).join('|');
+  CV.buildWorld(4242); const padsA = snap();
+  CV.buildWorld(999); const padsB = snap();
+  CV.buildWorld(4242);
+  ok(snap() === padsA && padsA !== padsB,
+     'pad placement seeded, ?seed= reproduces');
+  CV.buildWorld(1337);
+  ok(html.includes('PAD_SPR') && html.includes("sfx('pad'"),
+     'pad sprite and launch sound present');
+  const pad = CV.jumpPads[0];
+  // launch: up plus facing-forward, double jump banked, speed lines
+  aiReset();
+  CV.teleport(pad.x, pad.z); CV.setYaw(0);
+  CV.update(1 / 60);
+  ok(CV.player.vy === 14 && !CV.player.grounded &&
+     CV.player.airJumps === 0 && CV.player.lvz < -6.9 &&
+     Math.abs(CV.player.lvx) < 0.01 && CV.G.dashFx >= 0.9,
+     'step on pad launches vy 14 forward, double jump ready');
+  ok(!pad.armed && pad.coolT > 0.9, 'pad disarms, 1s cooldown starts');
+  // apex near 3x jump height, landing costs no health
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  let apex = 0;
+  for (let i = 0; i < 180 && !CV.player.grounded; i++) {
+    CV.update(1 / 60);
+    apex = Math.max(apex, CV.player.yOff);
+  }
+  ok(apex > 4.6 && apex < 5.8,
+     'pad apex ' + apex.toFixed(2) + 'u, near 3x jump 1.82u');
+  ok(CV.player.grounded && CV.G.health === 100,
+     'pad landing, no fall damage');
+  // double jump still fires after a pad launch
+  aiReset();
+  CV.teleport(pad.x, pad.z); CV.setYaw(0);
+  CV.update(1 / 60);
+  for (let i = 0; i < 18; i++) CV.update(1 / 60);
+  CV.keys[' '] = true; CV.update(1 / 60); CV.keys[' '] = false;
+  ok(CV.player.airJumps === 1 && CV.player.vy > 7,
+     'double jump available after pad launch');
+  // move input steers the launch sideways
+  aiReset();
+  CV.teleport(pad.x, pad.z); CV.setYaw(0);
+  CV.keys['d'] = true; CV.update(1 / 60); CV.keys['d'] = false;
+  ok(CV.player.lvx > 6.9, 'strafe input launches sideways');
+  // standing on it never retriggers; leaving rearms it
+  aiReset();
+  CV.teleport(pad.x, pad.z); CV.setYaw(0);
+  CV.update(1 / 60); /* launch */
+  CV.teleport(pad.x, pad.z);
+  CV.player.yOff = 0; CV.player.vy = 0; CV.player.grounded = true;
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  for (let i = 0; i < 90; i++) CV.update(1 / 60);
+  ok(CV.player.vy === 0 && CV.player.grounded,
+     'standing on pad past cooldown does not retrigger');
+  CV.teleport(pad.x + 6, pad.z); CV.update(1 / 60);
+  ok(pad.armed, 'leaving the pad rearms it');
+  CV.teleport(pad.x, pad.z); CV.update(1 / 60);
+  ok(CV.player.vy === 14, 'rearmed pad launches again');
+  // brutes do not use pads
+  aiReset();
+  const brute = placeBrute(CV.enemies[0], pad.x, pad.z, 'chase');
+  CV.update(1 / 60);
+  ok(pad.armed && CV.player.vy === 0,
+     'brute standing on pad does not trigger it');
+  brute.alive = false;
+  // shard timing grab off a pad launch
+  aiReset();
+  const c0 = CV.crystals[0];
+  const ox = c0.x, oz = c0.z, oy = c0.y;
+  c0.x = pad.x; c0.z = pad.z; c0.y = pad.y;
+  shardHigh(c0);
+  CV.teleport(pad.x, pad.z); CV.setYaw(0);
+  CV.update(1 / 60);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  for (let i = 0; i < 60 && CV.G.got === 0; i++) CV.update(1 / 60);
+  ok(CV.G.got === 1, 'pad launch grabs shard at bob peak');
+  c0.x = ox; c0.z = oz; c0.y = oy;
+}
+
+// 2g9. glory kills: stagger, prompt range, finisher, recovery
+{
+  // healthy brute does not stagger into glory
+  aiReset();
+  let e = placeBrute(CV.enemies[0], CV.player.x, CV.player.z - 8, 'chase');
+  e.maxHp = 3; e.gloryCool = 0;
+  CV.damageEnemy(e, 1);
+  ok(e.hp === 2 && e.state !== 'glory',
+     'wound to 2 HP: no glory stagger');
+  // at 1 HP it slumps for 3s
+  CV.damageEnemy(e, 1);
+  ok(e.hp === 1 && e.state === 'glory' && Math.abs(e.stateT - 3) < 0.01,
+     'at 1 HP: glory stagger, 3s window');
+  // prompt range 3.2u
+  e.x = CV.player.x; e.z = CV.player.z - 6;
+  ok(CV.gloryTarget() === null, 'no glory prompt at 6u');
+  e.z = CV.player.z - 2.5;
+  ok(CV.gloryTarget() === e, 'glory prompt target at 2.5u');
+  // finisher: kill credit, lock progress, +12 orb, i-frames, hitstop
+  CV.G.lockLeft = 1; CV.G.lockTotal = 1;
+  const kills0 = CV.G.kills;
+  CV.healthDrops.length = 0;
+  ok(CV.tryGloryKill() === true && !e.alive, 'glory kill finishes brute');
+  ok(CV.G.kills === kills0 + 1 && CV.G.lockLeft === 0,
+     'glory kill counts for shard lock');
+  ok(CV.healthDrops.some(d => d.amount === 12),
+     'glory kill drops +12 health orb');
+  ok(CV.G.gloryInvulnT >= 0.5 && CV.G.hitstop > 0,
+     'glory i-frames 0.5s and hitstop armed');
+  const hp0 = CV.G.health;
+  CV.damagePlayer(9);
+  ok(CV.G.health === hp0, 'damage ignored during glory i-frames');
+  // no glory on a healthy enemy, fire stays a normal shot
+  aiReset();
+  e = placeBrute(CV.enemies[0], CV.player.x, CV.player.z - 2, 'chase');
+  e.maxHp = 3; e.gloryCool = 0;
+  ok(CV.gloryTarget() === null && CV.tryGloryKill() === false && e.alive,
+     'no glory kill on healthy enemy');
+  // elite quarter-health threshold: shield 8 HP staggers at 2
+  aiReset();
+  e = placeBrute(CV.enemies[0], CV.player.x, CV.player.z - 8, 'chase');
+  e.elite = 'shield'; e.hp = 8; e.maxHp = 8; e.gloryCool = 0;
+  e.shieldBroken = true;
+  CV.damageEnemy(e, 6);
+  ok(e.hp === 2 && e.state === 'glory',
+     'elite at quarter health staggers for glory');
+  e.elite = ''; e.shieldBroken = false;
+  // expiry: recovers to 2 HP, resumes, cannot re-stagger for 5s
+  aiReset();
+  e = placeBrute(CV.enemies[0], CV.player.x, CV.player.z - 8, 'chase');
+  e.maxHp = 3; e.gloryCool = 0;
+  CV.damageEnemy(e, 2);
+  ok(e.state === 'glory', 'staggered before expiry test');
+  for (let i = 0; i < 60 * 4 && e.state === 'glory'; i++) CV.update(1 / 60);
+  ok(e.state !== 'glory' && e.hp === 2 && e.gloryCool > 3,
+     'stagger expiry recovers to 2 HP, re-stagger locked out');
+  CV.damageEnemy(e, 1);
+  ok(e.hp === 1 && e.state !== 'glory',
+     'no re-stagger during lockout');
+  // staggered enemy does not attack: no fireballs while slumped
+  aiReset();
+  e = placeBrute(CV.enemies[0], CV.player.x, CV.player.z - 10, 'chase');
+  e.maxHp = 3; e.gloryCool = 0; e.throwCool = 0;
+  CV.damageEnemy(e, 2);
+  const ex = e.x, ez = e.z;
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  ok(e.state === 'glory' && CV.fireballs.length === 0 &&
+     Math.hypot(e.x - ex, e.z - ez) < 0.5,
+     'staggered brute stops moving and attacking');
+}
+
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
 {
   const counts = {};
@@ -2695,7 +2869,7 @@ function bootFresh(storageData, glMode, search) {
     'jump2','land','step','heal','vial','shard','spawn','thunder',
     'start','win','lose','ui','shotgun','super','chaingun','rocket',
     'boom','plasma','soulCharge','soulFire','weaponPickup','switch',
-    'shieldBreak','shardTick','bounce'];
+    'shieldBreak','shardTick','bounce','pad','glory','gloryReady'];
   let sfxOk = true;
   for (const n of names) {
     actx.currentTime += 10;

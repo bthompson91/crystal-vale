@@ -297,6 +297,9 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
     const en = lay.hud.boxes.find(b => b.label === 'endnewvalley');
     ok(ms && mn && es && en && !overlaps(ms, mn) && !overlaps(es, en),
        name + ' SETTINGS plate beside/under NEW VALLEY, no overlap');
+    ok(boxesInside([ms, es], v.W, v.H) &&
+       html.includes("if(G.mode!=='playing')return; /* menu/end plates stay clear */"),
+       name + ' SETTINGS inside frame, touch plates hidden on menu/end');
   }
   CV.render();
   const cols = new Set(CV.buf32).size;
@@ -3337,6 +3340,36 @@ function bootFresh(storageData, glMode, search) {
     CV.audio.setMuted(true);
     ok(!CV.announce('wakes'), 'mute gates announcer voice');
     CV.audio.setMuted(false);
+  }
+  // real sampled stems: embedded mp3 loops, bar-accurate, crossfade
+  {
+    const block = html.match(/var STEMS=\{([\s\S]*?)\};/)[1];
+    const names2 = ['quiet', 'drums', 'riff', 'melody'];
+    let stemOk = true, totalKb = 0;
+    for (const nm of names2) {
+      const m = block.match(new RegExp(nm + ":'([A-Za-z0-9+/=]+)'"));
+      if (!m) { stemOk = false; break; }
+      const buf = Buffer.from(m[1], 'base64');
+      totalKb += buf.length / 1024;
+      // mp3 frame sync or ID3 header, real audio payload size
+      const sync = (buf[0] === 0x49 && buf[1] === 0x44) ||
+        (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+      if (!sync || buf.length < 50000) stemOk = false;
+    }
+    ok(stemOk, '4 sampled stems embedded as mp3 (' +
+       Math.round(totalKb) + 'KB raw)');
+    const st = CV.audio.state();
+    ok(Math.abs(st.stemLoop - 16 * 60 / 118) < 0.001 &&
+       st.stemNames.join() === 'quiet,drums,riff,melody',
+       'stem loops 4 bars at 118 BPM = ' + st.stemLoop + 's');
+    CV.audio.setIntensity(0.08); CV.audio.update(0.016);
+    const low = CV.audio.state().stemLevels;
+    CV.audio.setIntensity(0.95); CV.audio.update(0.016);
+    const high = CV.audio.state().stemLevels;
+    ok(low.quiet > 0.8 && low.riff === 0 && low.drums === 0 &&
+       high.riff > 0.9 && high.drums > 0.9 &&
+       high.quiet < low.quiet,
+       'intensity crossfades quiet to drums+riff stems');
   }
   // soundtrack off stops scheduling, SFX still work
   CV.setSetting('music', false);

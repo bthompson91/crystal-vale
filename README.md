@@ -214,9 +214,12 @@ Open `index.html`, or play the GitHub Pages build.
   sprites depth-test against perpendicular terrain distance, use
   precomputed mip levels when distant, and dither out before the far
   cull, so items do not flicker or pop in and out of view.
-- Animated lava, floating embers, and a fully procedural WebAudio
-  soundtrack plus layered sound effects. No audio files, no samples,
-  original composition. The score adapts: quiet running gets a sparse
+- Animated lava, floating embers, and a WebAudio soundtrack made of
+  real sampled stems rendered offline (GeneralUser GS sampled
+  distortion guitar, pick bass, power drum kit, strings, choir,
+  harp and tubular bells, amp and room processing baked in),
+  embedded in the file as 4-bar loops crossfaded by intensity.
+  Layered sound effects stay procedural. Original composition. The score adapts: quiet running gets a sparse
   drop A drone, heartbeat kick, distant metal and quiet delay plucks;
   combat is a distorted guitar/bass chug riff in drop A (55 Hz root),
   open-string hits grouped 1-2-1-3-1-1 with rests between groups,

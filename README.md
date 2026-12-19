@@ -33,7 +33,8 @@ Open `index.html`, or play the GitHub Pages build.
   every 2.5 seconds. The HUD bar shows one segment per charge and
   the touch button shows the banked count. You are briefly
   untouchable mid-dash. Tree trunks are solid:
-  you slide around them, brutes do too, and they block fireballs,
+  you bounce backwards off them, harder the faster you hit, and
+  they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
 - Collect all 10 blood shards. Shards float up and down on a 2.4
@@ -52,7 +53,8 @@ Open `index.html`, or play the GitHub Pages build.
   late. The arrow shows KILL n while they sleep. Only your kills
   count, infighting does not, and if nothing is left alive they
   wake on their own. Brutes are solid: you cannot run through
-  one, dashing slides you around the body, and a jump clears a
+  one, you bounce backwards off the body (dashing in bounces you
+  hard), and a jump clears a
   mini-brute but not a full brute. They
   materialise glowing for half a second, then hunt you. Each shard
   also scales every brute: HP 3 rising to 6 by shard 6, speed +4%

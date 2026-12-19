@@ -1275,19 +1275,24 @@ function bootFresh(storageData, glMode, search) {
   CV.keys['w'] = false;
   ok(minD >= tr - 0.01 && CV.player.z > tree.z,
      'player cannot walk through trunk (min dist ' + minD.toFixed(2) + ')');
-  // slide: offset approach slips around the trunk
+  // bounce: offset approach bounces backwards off the trunk
   CV.teleport(tree.x + 0.75, tree.z + 6);
-  CV.setYaw(0); /* yaw 0 faces -z, past the trunk */
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  CV.setYaw(0); /* yaw 0 faces -z, into the trunk */
   CV.keys['w'] = true;
   minD = 1e9;
-  for (let i = 0; i < 180; i++) {
+  let maxLvz = 0, bounced = false;
+  for (let i = 0; i < 90; i++) {
     CV.update(1 / 60);
     minD = Math.min(minD,
       Math.hypot(CV.player.x - tree.x, CV.player.z - tree.z));
+    maxLvz = Math.max(maxLvz, CV.player.lvz);
+    if (CV.G.bounceT > 0) bounced = true;
   }
   CV.keys['w'] = false;
-  ok(CV.player.z < tree.z - 2 && minD >= tr - 0.01,
-     'player slides around trunk, not stuck');
+  ok(bounced && maxLvz > 2 && minD >= tr - 0.05,
+     'player bounces backwards off trunk (lvz ' +
+     maxLvz.toFixed(1) + ')');
   // knockback shove into trunk is pushed out next frame, no input
   CV.teleport(tree.x, tree.z + 0.2);
   CV.update(1 / 60);
@@ -2555,7 +2560,7 @@ function bootFresh(storageData, glMode, search) {
      'walk into brute blocked at ' + walkDist.toFixed(2) + 'u');
   ok(e.z < ez0, 'brute nudged by body push-out');
   ok(CV.G.health === 100, 'touching a brute deals no damage');
-  // dash into a brute: slides/stops, never tunnels through
+  // dash into a brute: bounces back, never tunnels through
   e = stageBody(4, false);
   CV.keys['w'] = true; CV.keys['shift'] = true;
   for (let i = 0; i < 40; i++) { holdStill(e); CV.update(1 / 60); }
@@ -2571,7 +2576,7 @@ function bootFresh(storageData, glMode, search) {
   CV.keys['w'] = false; CV.keys['shift'] = false;
   ok(CV.player.z > e.z, 'boosted dash at 20fps does not tunnel');
   // jump clears a mini
-  e = stageBody(3, true);
+  e = stageBody(5, true); /* jump early, apex over the mini */
   CV.keys['w'] = true; CV.keys[' '] = true;
   for (let i = 0; i < 70; i++) {
     holdStill(e); CV.update(1 / 60);
@@ -2588,7 +2593,7 @@ function bootFresh(storageData, glMode, search) {
   }
   CV.keys['w'] = false;
   ok(CV.player.z > e.z, 'single jump does not clear brute body');
-  // crowd cannot pin: diagonal slide past a row of three
+  // crowd cannot pin: diagonal bounce off a row of three
   aiReset();
   const rowZ = CV.player.z - 5, rowX = CV.player.x;
   const crowd = [-2, 0, 2].map((off, i) => {
@@ -2605,9 +2610,50 @@ function bootFresh(storageData, glMode, search) {
     crowd.forEach(holdStill); CV.update(1 / 60);
   }
   CV.keys['w'] = false; CV.keys['d'] = false;
-  ok(CV.player.z < rowZ - 0.5,
-     'slides around crowd row, not pinned (z ' +
-     CV.player.z.toFixed(1) + ' vs row ' + rowZ.toFixed(1) + ')');
+  const crowdMin = Math.min(...crowd.map(b =>
+    Math.hypot(CV.player.x - b.x, CV.player.z - b.z)));
+  // bounce separates, and reversing walks straight out: not pinned
+  const zBefore = CV.player.z;
+  CV.keys['s'] = true;
+  for (let i = 0; i < 60; i++) {
+    crowd.forEach(holdStill); CV.update(1 / 60);
+  }
+  CV.keys['s'] = false;
+  ok(crowdMin >= 1.25 && CV.player.z > zBefore + 3,
+     'crowd bounce separates, reverse walks out, not pinned');
+  // bounce impulse scales with approach speed, separates, no damage
+  const bouncePeak = (dash) => {
+    const b = stageBody(5, false);
+    CV.keys['w'] = true;
+    if (dash) CV.keys['shift'] = true;
+    let peak = 0, minD2 = 1e9, sawBounce = false;
+    for (let i = 0; i < 90; i++) {
+      holdStill(b); CV.update(1 / 60);
+      peak = Math.max(peak,
+        Math.hypot(CV.player.lvx, CV.player.lvz));
+      minD2 = Math.min(minD2,
+        Math.hypot(CV.player.x - b.x, CV.player.z - b.z));
+      if (CV.G.bounceT > 0) sawBounce = true;
+    }
+    CV.keys['w'] = false; CV.keys['shift'] = false;
+    return { peak, minD2, sawBounce, hp: CV.G.health,
+             dist: Math.hypot(CV.player.x - b.x,
+               CV.player.z - b.z), past: CV.player.z < b.z };
+  };
+  const walkBounce = bouncePeak(false);
+  const dashBounce = bouncePeak(true);
+  ok(walkBounce.sawBounce && walkBounce.peak > 3 &&
+     walkBounce.peak < 10 && !walkBounce.past,
+     'walk bump bounces back, impulse ' +
+     walkBounce.peak.toFixed(1) + ' u/s');
+  ok(dashBounce.sawBounce && dashBounce.peak > walkBounce.peak * 1.8 &&
+     !dashBounce.past,
+     'dash bounce much stronger, impulse ' +
+     dashBounce.peak.toFixed(1) + ' u/s');
+  ok(walkBounce.hp === 100 && dashBounce.hp === 100,
+     'bounce itself deals no damage');
+  ok(walkBounce.dist > walkBounce.minD2 + 0.3,
+     'bounce separates player from brute');
 }
 
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
@@ -2649,7 +2695,7 @@ function bootFresh(storageData, glMode, search) {
     'jump2','land','step','heal','vial','shard','spawn','thunder',
     'start','win','lose','ui','shotgun','super','chaingun','rocket',
     'boom','plasma','soulCharge','soulFire','weaponPickup','switch',
-    'shieldBreak','shardTick'];
+    'shieldBreak','shardTick','bounce'];
   let sfxOk = true;
   for (const n of names) {
     actx.currentTime += 10;

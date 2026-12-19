@@ -65,9 +65,9 @@ Open `index.html`, or play the GitHub Pages build.
   tell it apart from the steady aqua pad beams. Sleeping shards
   only spit a faint short spark. Up close a strike crackles.
   Shards float up and down on a 2.4
-  second cycle, each out of phase with the others: grab one when it
-  sinks into reach (it glows bright and shimmers), or jump to snatch
-  it at the top of its arc. Taking a hit slows you 40% for 0.8
+  second cycle, each out of phase with the others: grab one any time it is
+  in reach, most of the cycle (it glows bright and shimmers), or
+  jump to snatch it at the brief top of its arc. Taking a hit slows you 40% for 0.8
   seconds (a crit slows you 55% for 1.1 seconds); dashing clears
   the slow, so dash is the escape. Lava does not slow you further.
   Every shard escalates twice over.

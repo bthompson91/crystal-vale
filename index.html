@@ -967,13 +967,12 @@ var btnOn={btnFire:false,btnJump:false,btnDash:false,btnWeapon:false,
 var stickVis={show:false,x:0,y:0,dx:0,dy:0};
 function dashMax(){return G.got>=6?2:1;} /* double dash from shard 6 */
 /* blood shards float: sine bob, 2.4s period, phase offset per shard.
-   Centre rides 1.05..2.75u over the pad. Pickup needs the centre
-   within reach of your feet (1.75u up, 1.2u down), so the low half
-   of the cycle is walk-collectable and the peak needs a jump:
-   single jump apex 1.82u clears it with room. Low phase always
-   reachable on foot, even standing 0.5u downhill of the pad. */
+   Centre rides 1.05..2.75u over the pad. Pickup hitbox is generous:
+   1.8u horizontal radius, centre within 2.6u up / 1.2u down of your
+   feet, so about 81% of the cycle is walk-collectable and only the
+   brief peak needs a jump or a short wait. Bob visual unchanged. */
 var SHARD_PERIOD=2.4,SHARD_AMP=0.85,SHARD_BASE=0.95,SHARD_H=1.9;
-var SHARD_REACH=1.75;
+var SHARD_REACH=2.6,SHARD_RADIUS=1.8;
 function shardBob(c,t){
   return Math.sin((t===undefined?G.time:t)*
     (6.283185307179586/SHARD_PERIOD)+c.phase)*SHARD_AMP;
@@ -3333,7 +3332,7 @@ function update(dt){
     if(bolt.on&&!bolt.faint&&c.boltBurst!==bolt.burst&&
        dx*dx+dz*dz<1024)sfx('shardZap',c.x,c.z);
     c.boltBurst=bolt.burst;
-    if(dx*dx+dz*dz<2.9&&reach){
+    if(dx*dx+dz*dz<SHARD_RADIUS*SHARD_RADIUS&&reach){
       c.taken=true;G.got++;G.shock=0;sfx('shard');
       G.speedBoostT=5; /* 5s speed boost, refreshes, never stacks */
       sfx('dash');
@@ -5100,7 +5099,7 @@ window.CrystalVale={
     faintPeriod:BOLT_FAINT_PERIOD,faintBurst:BOLT_FAINT_BURST,
     faintH:BOLT_FAINT_H},
   shardTiming:{period:SHARD_PERIOD,amp:SHARD_AMP,base:SHARD_BASE,
-    h:SHARD_H,reach:SHARD_REACH},
+    h:SHARD_H,reach:SHARD_REACH,radius:SHARD_RADIUS},
   pickupArrow:pickupArrowInfo,
   seed:function(){return WORLD_SEED;},
   fireballs:fireballs,spawnFireball:spawnFireball,throwFireballs:throwFireballs,findPath:findPath,buildPathGrid:buildPathGrid,

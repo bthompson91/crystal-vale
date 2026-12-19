@@ -2329,8 +2329,9 @@ function bootFresh(storageData, glMode, search) {
 // 2g5. floating shards: bob timing gate on pickup
 {
   const T = CV.shardTiming;
-  ok(T.period === 2.4 && T.amp === 0.85 && T.reach === 1.75,
-     'shard bob 2.4s period, 0.85u amplitude, 1.75u reach');
+  ok(T.period === 2.4 && T.amp === 0.85 && T.reach === 2.6 &&
+     T.radius === 1.8,
+     'shard bob 2.4s period, 0.85u amplitude, 2.6u reach, 1.8u radius');
   const c0 = CV.crystals[0];
   shardLow(c0);
   ok(Math.abs(CV.shardBob(c0) + 0.85) < 0.01 &&
@@ -2354,7 +2355,7 @@ function bootFresh(storageData, glMode, search) {
     if (CV.shardInReach(c0)) inReach++;
   }
   const frac = inReach / 2400;
-  ok(frac > 0.38 && frac < 0.5,
+  ok(frac > 0.75 && frac < 0.85,
      'walk-collectable ' + Math.round(frac * 100) + '% of cycle');
   // trough still reachable standing 0.5u downhill of the pad
   shardLow(c0); CV.player.yOff = -0.5;
@@ -2378,6 +2379,23 @@ function bootFresh(storageData, glMode, search) {
   CV.player.yOff = 1.2; CV.player.vy = 0; CV.player.grounded = false;
   CV.update(1 / 60);
   ok(CV.G.got === 1, 'jump grab collects at peak');
+  // horizontal hitbox: collects 1.7u out, not at 2.0u
+  aiReset();
+  CV.teleport(c0.x + 2.0, c0.z);
+  c0.y = CV.heightAt(CV.player.x, CV.player.z);
+  shardLow(c0); CV.update(1 / 60);
+  ok(CV.G.got === 0 && !c0.taken, 'no collect at 2.0u horizontal');
+  CV.teleport(c0.x + 1.7, c0.z);
+  c0.y = CV.heightAt(CV.player.x, CV.player.z);
+  shardLow(c0); CV.update(1 / 60);
+  ok(CV.G.got === 1 && c0.taken, 'collects at 1.7u horizontal');
+  // dormant shard never collects, even at trough in the hitbox
+  aiReset();
+  CV.enemies[0].alive = true; /* else lock auto-unlocks, no foes */
+  CV.teleport(c0.x, c0.z); shardLow(c0); CV.G.lockLeft = 1;
+  CV.update(1 / 60);
+  ok(CV.G.got === 0 && !c0.taken, 'dormant shard no pickup');
+  CV.G.lockLeft = 0;
   // shimmer tick when a nearby shard sinks into range
   aiReset();
   CV.crystals.forEach(c => { if (c !== c0) c.taken = true; });

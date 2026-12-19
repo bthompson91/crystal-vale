@@ -24,14 +24,14 @@
     -webkit-tap-highlight-color:transparent;cursor:pointer}
   #settingsPanel{position:fixed;z-index:20;left:50%;top:50%;
     transform:translate(-50%,-50%);width:min(92vw,360px);
-    max-height:calc(100dvh - 24px);overflow:hidden;box-sizing:border-box;
+    max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;
     background:rgba(10,6,8,.96);border:2px solid #c6181c;color:#e8d6b2;
-    padding:18px 18px 14px;display:none;touch-action:none;
+    padding:18px 18px 14px;display:none;touch-action:pan-y;
     box-shadow:0 0 0 4px rgba(0,0,0,.45)}
   #settingsPanel.open{display:block}
   #settingsPanel h2{margin:0 0 4px;font-size:20px;letter-spacing:2px;color:#ffb060}
   #settingsPanel p{margin:0 0 10px;font-size:13px;line-height:1.45;color:#c9a87c}
-  .setRow{display:flex;align-items:center;gap:14px;min-height:56px;
+  .setRow{display:flex;align-items:center;gap:14px;min-height:50px;
     border-top:1px solid rgba(198,24,28,.55);cursor:pointer;
     -webkit-tap-highlight-color:transparent}
   .setRow input{width:30px;height:30px;flex:0 0 30px;accent-color:#e8540c;
@@ -80,6 +80,14 @@
     <span>Living sky and lava<small>Smoke sky, flowing lava</small></span></label>
   <label class="setRow"><input type="checkbox" id="setPortal" checked>
     <span>Portal menu and win<small>Portal backdrop, shard shockwave</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setFog" checked>
+    <span>Depth fog and god rays<small>Smoke fog by distance, sun streaks</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setBlood" checked>
+    <span>Blood screen FX<small>Splatter on hits, low-health pulse</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setFilm" checked>
+    <span>Film grain and grade<small>Grain, slight barrel, contrast</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setDashFx" checked>
+    <span>Dash speed lines<small>Radial streaks on dash and double jump</small></span></label>
   <label class="setRow"><input type="checkbox" id="setMusic" checked>
     <span>Soundtrack<small>Adaptive score, quiet to combat</small></span></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
@@ -114,7 +122,7 @@ var hudCanvas=document.getElementById('hud');
 var hudCtx=hudCanvas.getContext('2d');
 var drawBuf=null,hudImg=null,hudBuf32=null;
 var PAL32=PAL.map(function(c){return (255<<24)|(c[2]<<16)|(c[1]<<8)|c[0];});
-var img=null,buf32=null,depthBuf=null,yBuf=null,COL_OFF=null,COL_COS=null,SKYCOL=null;
+var img=null,buf32=null,depthBuf=null,depthData=null,yBuf=null,COL_OFF=null,COL_COS=null,SKYCOL=null;
 var PAL_LUM=PAL.map(function(c){return c[0]*3+c[1]*5+c[2]*2;});
 /* horizontal FOV by aspect: no tunnel in portrait, no fisheye ultrawide */
 var FOV_ANCHORS=[[0.42,60],[0.5625,62],[1,68],[1.333,72],[1.778,75],
@@ -150,6 +158,7 @@ function allocBuffers(){
   hudImg=hudCtx.createImageData(W,H);
   hudBuf32=new Uint32Array(hudImg.data.buffer);
   depthBuf=new Float32Array(W*H);
+  depthData=new Uint8Array(W*H);
   yBuf=new Int16Array(W);
   COL_OFF=new Float32Array(W);COL_COS=new Float32Array(W);
   for(var co=0;co<W;co++){COL_OFF[co]=Math.atan2(co-W/2,FOCAL);
@@ -712,7 +721,8 @@ function rectDither(x,y,w,h,col,amt){
 var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
-  lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0};
+  lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
+  blood:0,critFx:0,dashFx:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dvx:0,dvz:0,dashWas:false};
@@ -740,7 +750,7 @@ function resetRun(){
   player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.toast='';G.toastT=0;
-  G.invulnT=0;G.stillT=0;G.shock=9;
+  G.invulnT=0;G.stillT=0;G.shock=9;G.blood=0;G.critFx=0;G.dashFx=0;
   crystals.forEach(function(c){c.taken=false;});
   enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
   nextEnemyId=enemies.length;
@@ -1306,6 +1316,7 @@ function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
   if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
   G.health-=n;G.hurt=0.45;addHeat(0.18);
+  G.blood=clamp(G.blood+n/38,0,1); /* blood screen splatter */
   if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
     syncNewValleyBtn();
@@ -1767,7 +1778,7 @@ function updateFireballs(dt){
           if(f.mortar)damagePlayer(8);
           else if(rollCrit()){
             damagePlayer(18); /* crit: double the 9 base */
-            G.hurt=0.85;sfx('crit');
+            G.hurt=0.85;G.blood=1;G.critFx=1;sfx('crit');
             showToast('CRIT -18');
             spawnParticles(f.x,f.y,f.z,15,22,7);
           }else damagePlayer(9);
@@ -2055,6 +2066,10 @@ function updateEnemies(dt,eyeY){
 function update(dt){
   G.time+=dt;G.tick++;
   updateMusic(dt);
+  G.blood=Math.max(0,G.blood-dt*0.22);
+  G.critFx=Math.max(0,G.critFx-dt*1.8);
+  G.dashFx=Math.max(player.dashT>0?player.dashT/0.22:0,
+    G.dashFx-dt*2.6);
   var prevPX=player.x,prevPZ=player.z;
   updateLightning(dt);
   if(G.shock<2)G.shock+=dt;
@@ -2124,7 +2139,8 @@ function update(dt){
     var ll=Math.max(0.001,Math.sqrt(lx*lx+lz*lz));
     var launch=dbl?3.2:3.6;
     player.lvx=lx/ll*launch;player.lvz=lz/ll*launch;
-    if(dbl)spawnParticles(player.x,groundH+player.yOff+0.15,player.z,14,10,4);
+    if(dbl){G.dashFx=Math.max(G.dashFx,0.75);
+      spawnParticles(player.x,groundH+player.yOff+0.15,player.z,14,10,4);}
   }
   /* dash: one charge, 0.22s at 30 u/s (about 2.7x run), refresh
      2.5s from activation. Direction is move input, else facing.
@@ -2939,30 +2955,41 @@ function drawMenu(){
    Any GL failure falls back to plain canvas, never blank.
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
-var SET={post:true,living:true,portal:true,music:true};
-var SETTINGS_KEY='crystalValeShaders3';
+var SET={post:true,living:true,portal:true,fog:true,blood:true,
+  film:true,dashfx:true,music:true};
+var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
-var gl=null,glProg=null,glTex=null,glUni={},glState='off',glShown=false;
+var gl=null,glProg=null,glTex=null,glDepthTex=null,glUni={},glState='off',glShown=false;
 var setEls={post:document.getElementById('setPost'),
   living:document.getElementById('setLiving'),
   portal:document.getElementById('setPortal'),
+  fog:document.getElementById('setFog'),
+  blood:document.getElementById('setBlood'),
+  film:document.getElementById('setFilm'),
+  dashfx:document.getElementById('setDashFx'),
   music:document.getElementById('setMusic')};
 var gearEl=document.getElementById('gearBtn');
 var panelEl=document.getElementById('settingsPanel');
 var noteEl=document.getElementById('shaderNote');
 var closeEl=document.getElementById('settingsClose');
-function anyShaderOn(){return SET.post||SET.living||SET.portal;}
+function anyShaderOn(){return SET.post||SET.living||SET.portal||
+  SET.fog||SET.blood||SET.film||SET.dashfx;}
 function shadersActive(){return anyShaderOn()&&glState==='ready';}
 function loadSettings(){
   try{
     var raw=window.localStorage&&window.localStorage.getItem(SETTINGS_KEY);
     if(!raw&&window.localStorage)
-      raw=window.localStorage.getItem('crystalValeShaders2');
+      raw=window.localStorage.getItem('crystalValeShaders3')||
+        window.localStorage.getItem('crystalValeShaders2');
     if(raw){
       var parsed=JSON.parse(raw);
       SET.post=parsed.post!==false;
       SET.living=parsed.living!==false;
       SET.portal=parsed.portal!==false;
+      SET.fog=parsed.fog!==false;
+      SET.blood=parsed.blood!==false;
+      SET.film=parsed.film!==false;
+      SET.dashfx=parsed.dashfx!==false;
       SET.music=parsed.music!==false;
     }
   }catch(e){}
@@ -2975,7 +3002,7 @@ function saveSettings(){
 }
 function syncSettingsUI(){
   var unavailable=glState==='unavailable';
-  ['post','living','portal','music'].forEach(function(k){
+  ['post','living','portal','fog','blood','film','dashfx','music'].forEach(function(k){
     if(setEls[k]){setEls[k].checked=SET[k];
       setEls[k].disabled=unavailable&&k!=='music';}
   });
@@ -3017,8 +3044,11 @@ var FRAG_SRC=[
 'in vec2 vUv;',
 'out vec4 outColor;',
 'uniform sampler2D uTex;',
+'uniform sampler2D uDepth;',
+'uniform vec2 uSun;',
 'uniform vec2 uRes;',
 'uniform float uTime,uPost,uLiving,uPortal,uHurt,uHealth,uMuzzle,uShock,uYaw,uHorizon,uMode,uFlash;',
+'uniform float uFog,uBlood,uFilm,uDashFx,uBloodAmt,uCrit,uOver,uDash;',
 'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
 'float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);',
 ' return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),',
@@ -3030,6 +3060,11 @@ var FRAG_SRC=[
 'void main(){',
 ' vec2 uv=vUv;',
 ' vec2 centred=uv-vec2(0.5,0.52);',
+' float aspect0=uRes.x/max(uRes.y,1.0);',
+' float r2=dot(centred*vec2(aspect0,1.0),centred*vec2(aspect0,1.0));',
+' if(uFilm>0.5)uv=vec2(0.5,0.52)+centred*(1.0-0.055*r2);',
+' if(uDashFx>0.5&&uDash>0.01)',
+'   uv=vec2(0.5,0.52)+(uv-vec2(0.5,0.52))*(1.0-uDash*0.035*r2);',
 ' float aspect=uRes.x/max(uRes.y,1.0);',
 ' /* shard shockwave ring (portal pack) */',
 ' float shockGlow=0.0;',
@@ -3054,6 +3089,12 @@ var FRAG_SRC=[
 ' col.r=texture(uTex,uv+dir*fringe).r;',
 ' col.g=texture(uTex,uv).g;',
 ' col.b=texture(uTex,uv-dir*fringe).b;',
+' if(uDashFx>0.5&&uDash>0.01){',
+'   vec3 streak=col;',
+'   for(int i=1;i<=4;i++)',
+'     streak+=texture(uTex,uv-dir*float(i)*0.009*uDash).rgb;',
+'   col=mix(col,streak/5.0,0.55*uDash);',
+' }',
 ' float lum=dot(col,vec3(0.35,0.5,0.15));',
 ' float sky=smoothstep(uHorizon-0.02,uHorizon+0.05,uv.y)*step(0.035,lum);',
 ' /* living sky: drifting smoke over the spires */',
@@ -3106,7 +3147,47 @@ var FRAG_SRC=[
 '   col=mix(col,col*vec3(1.12,0.82,0.82),uHurt*0.55);',
 ' }',
 ' col+=vec3(1.0,0.45,0.10)*shockGlow*0.7;',
-' outColor=vec4(col,1.0);',
+' /* depth fog and god rays: second texture holds distance/135 */',
+' if(uFog>0.5){',
+'   float dist=texture(uDepth,uv).r*135.0;',
+'   float fogAmt=smoothstep(26.0,118.0,dist)*0.72;',
+'   fogAmt+=smoothstep(0.45,0.05,uv.y)*smoothstep(14.0,70.0,dist)*0.24;',
+'   fogAmt*=1.0-sky*0.88;',
+'   vec3 fogCol=vec3(0.38,0.15,0.09)+vec3(0.45,0.44,0.52)*uFlash;',
+'   col=mix(col,fogCol,clamp(fogAmt,0.0,0.86));',
+'   vec2 rayDir=(uSun-uv)/12.0;',
+'   vec3 rays=vec3(0.0);float decay=1.0;',
+'   for(int i=0;i<12;i++){',
+'     vec3 tap=texture(uTex,uv+rayDir*float(i)).rgb;',
+'     float bright=smoothstep(0.55,1.0,tap.r)*smoothstep(0.25,0.75,tap.g);',
+'     rays+=vec3(1.0,0.48,0.14)*bright*decay;',
+'     decay*=0.82;',
+'   }',
+'   float sunNear=exp(-length((uv-uSun)*vec2(aspect,1.0))*2.6);',
+'   col+=rays*0.028*(0.35+sunNear);',
+' }',
+' /* blood screen: procedural splatter, low pulse, overheal glow */',
+' if(uBlood>0.5){',
+'   float edge=smoothstep(0.32,0.95,length(centred*vec2(aspect,1.0)));',
+'   float blobs=fbm(uv*vec2(7.0,9.0)+vec2(3.7,8.1));',
+'   float splat=smoothstep(1.02-uBloodAmt*0.85,1.12,',
+'     edge*0.72+blobs*0.5)*uBloodAmt;',
+'   col=mix(col,vec3(0.42,0.02,0.03),clamp(splat,0.0,0.9));',
+'   float lowPulse=smoothstep(0.32,0.0,uHealth)*',
+'     (0.55+0.45*sin(uTime*6.0));',
+'   col=mix(col,vec3(0.5,0.03,0.04),edge*lowPulse*0.5);',
+'   col+=vec3(0.9,0.38,0.05)*edge*uOver*0.16;',
+'   col=mix(col,vec3(0.65,0.05,0.05),edge*uCrit*0.35);',
+' }',
+' /* film grain and grade, palette stays readable */',
+' if(uFilm>0.5){',
+'   float lum2=dot(col,vec3(0.35,0.5,0.15));',
+'   col=mix(vec3(lum2),col,1.12);',
+'   col=(col-0.5)*1.08+0.5;',
+'   float grain=hash(uv*uRes+fract(uTime)*371.0)-0.5;',
+'   col+=grain*0.045;',
+' }',
+' outColor=vec4(clamp(col,0.0,1.0),1.0);',
 '}'
 ].join('\n');
 function compileShader(type,src){
@@ -3149,16 +3230,33 @@ function initGL(){
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
-    ['uTex','uRes','uTime','uPost','uLiving','uPortal','uHurt','uHealth',
-     'uMuzzle','uShock','uYaw','uHorizon','uMode','uFlash'].forEach(function(name){
+    glDepthTex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,glDepthTex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    ['uTex','uDepth','uSun','uRes','uTime','uPost','uLiving','uPortal',
+     'uHurt','uHealth','uMuzzle','uShock','uYaw','uHorizon','uMode',
+     'uFlash','uFog','uBlood','uFilm','uDashFx','uBloodAmt','uCrit',
+     'uOver','uDash'].forEach(function(name){
       glUni[name]=gl.getUniformLocation(glProg,name);
     });
     glState='ready';
   }catch(e){
-    gl=null;glProg=null;glTex=null;glState='unavailable';
+    gl=null;glProg=null;glTex=null;glDepthTex=null;glState='unavailable';
   }
   syncSettingsUI();
   return glState==='ready';
+}
+function shaderUniforms(){
+  var yaw=G.mode==='menu'?G.menuYaw:player.yaw;
+  var sunDiff=Math.atan2(Math.sin(-0.85-yaw),Math.cos(-0.85-yaw));
+  return {fog:SET.fog?1:0,blood:SET.blood?1:0,film:SET.film?1:0,
+    dashfx:SET.dashfx?1:0,bloodAmt:clamp(G.blood,0,1),
+    crit:clamp(G.critFx,0,1),
+    over:clamp((G.health-100)/100,0,1),dash:clamp(G.dashFx,0,1),
+    sunX:clamp(0.5+Math.tan(sunDiff)*FOCAL/W,-0.4,1.4),sunY:0.8};
 }
 function drawGL(){
   if(glCanvas.width!==W)glCanvas.width=W;
@@ -3169,6 +3267,32 @@ function drawGL(){
   gl.bindTexture(gl.TEXTURE_2D,glTex);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
   gl.uniform1i(glUni.uTex,0);
+  /* depth texture: distance/135 per pixel, gun forced near */
+  if(G.mode!=='menu'){
+    var gb=gunBox();
+    for(var gy=gb.y;gy<gb.y+gb.h&&gy<H;gy++)
+      for(var gx=gb.x;gx<gb.x+gb.w&&gx<W;gx++)
+        if(gx>=0&&gy>=0)depthBuf[gy*W+gx]=0;
+  }
+  for(var di=0;di<W*H;di++){
+    var dv=depthBuf[di]/135;
+    depthData[di]=dv>=1?255:(dv*255)|0;
+  }
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D,glDepthTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,W,H,0,gl.RED,
+    gl.UNSIGNED_BYTE,depthData);
+  gl.uniform1i(glUni.uDepth,1);
+  var su=shaderUniforms();
+  gl.uniform2f(glUni.uSun,su.sunX,su.sunY);
+  gl.uniform1f(glUni.uFog,su.fog);
+  gl.uniform1f(glUni.uBlood,su.blood);
+  gl.uniform1f(glUni.uFilm,su.film);
+  gl.uniform1f(glUni.uDashFx,su.dashfx);
+  gl.uniform1f(glUni.uBloodAmt,su.bloodAmt);
+  gl.uniform1f(glUni.uCrit,su.crit);
+  gl.uniform1f(glUni.uOver,su.over);
+  gl.uniform1f(glUni.uDash,su.dash);
   gl.uniform2f(glUni.uRes,W,H);
   gl.uniform1f(glUni.uTime,shaderClock);
   gl.uniform1f(glUni.uPost,SET.post?1:0);
@@ -3198,7 +3322,7 @@ function presentFrame(){
     hudCtx.putImageData(hudImg,0,0);
   }
 }
-['post','living','portal','music'].forEach(function(key){
+['post','living','portal','fog','blood','film','dashfx','music'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('change',function(){
     setSetting(key,!!setEls[key].checked);
   });
@@ -3436,11 +3560,13 @@ window.CrystalVale={
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
   settings:function(){return {post:SET.post,living:SET.living,
-    portal:SET.portal,music:SET.music,open:settingsOpen,paused:G.paused,
+    portal:SET.portal,fog:SET.fog,blood:SET.blood,film:SET.film,
+    dashfx:SET.dashfx,music:SET.music,open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},
   setSetting:setSetting,openSettings:openSettings,
   closeSettings:closeSettings,
   shaderSource:function(){return {vertex:VERT_SRC,fragment:FRAG_SRC};},
+  shaderUniforms:shaderUniforms,
   sfx:sfx,
   audio:{init:initAudioWith,tick:musicTick,update:updateMusic,
     panGain:audioPanGain,state:function(){return {

@@ -381,6 +381,60 @@ ok(maxDepth <= 135.5, 'terrain depth is perpendicular, max ' + maxDepth.toFixed(
 ok(html.includes('depthBuf[idx]=perp'), 'terrain depth write uses perp distance');
 CV.setViewport(1280, 720);
 
+
+// 2c2. new shader packs: source, uniforms, depth, migration
+{
+  const sh = CV.shaderSource();
+  ok(sh.fragment.includes('uniform sampler2D uDepth') &&
+     sh.fragment.includes('uFog') && sh.fragment.includes('uBloodAmt') &&
+     sh.fragment.includes('uFilm') && sh.fragment.includes('uDashFx') &&
+     sh.fragment.includes('uCrit') && sh.fragment.includes('uOver') &&
+     sh.fragment.includes('uSun'),
+     'shader source has depth texture and new pack uniforms');
+  ok(/for\(int i=0;i<12;i\+\+\)/.test(sh.fragment),
+     'god rays capped at 12 taps');
+  ok(!/sampler2DArray|texture2DArray/.test(sh.fragment),
+     'new packs keep no texture arrays rule');
+  // v3 stored choices migrate, new packs default on
+  const storage = { crystalValeShaders3: JSON.stringify(
+    { post: false, living: true, portal: true, music: false }) };
+  const b = bootFresh(storage, 'ok');
+  const ms = b.CV.settings();
+  ok(!ms.post && ms.living && !ms.music && ms.fog && ms.blood &&
+     ms.film && ms.dashfx,
+     'v3 choices migrate, new shader packs default on');
+  // uniforms track damage, crit, overheal, dash
+  CV.start();
+  CV.G.blood = 0; CV.G.critFx = 0; CV.G.health = 150;
+  CV.player.dashT = 0.22; CV.G.dashFx = 1;
+  let u = CV.shaderUniforms();
+  ok(u.bloodAmt === 0 && u.over === 0.5 && u.dash === 1 &&
+     u.fog === 1 && u.blood === 1 && u.film === 1 && u.dashfx === 1,
+     'uniforms: overheal and dash set, packs on');
+  CV.player.dashT = 0; CV.G.dashFx = 0;
+  CV.damagePlayer(9);
+  u = CV.shaderUniforms();
+  ok(u.bloodAmt > 0.15, 'damage raises blood uniform (' +
+     u.bloodAmt.toFixed(2) + ')');
+  CV.G.blood = 1; CV.G.critFx = 1;
+  u = CV.shaderUniforms();
+  ok(u.bloodAmt === 1 && u.crit === 1, 'crit uniforms maxed');
+  for (let i = 0; i < 120; i++) CV.update(1 / 60);
+  ok(CV.G.blood < 0.6 && CV.G.critFx === 0,
+     'blood splatter decays over seconds');
+  // depth buffer sane: near ground closer than far terrain, sky far
+  CV.setViewport(1280, 720);
+  CV.start(); CV.setYaw(0); CV.render();
+  const W = CV.W, H = CV.H, dep = CV.depthBuf;
+  const near = dep[(H - 4) * W + (W >> 1)];
+  let farFinite = 0;
+  for (let i = 0; i < dep.length; i++)
+    if (dep[i] > 60 && dep[i] < 1e8) farFinite++;
+  ok(near > 0 && near < 30 && farFinite > 50,
+     'depth near ' + near.toFixed(1) + 'u, far terrain pixels ' + farFinite);
+  CV.start();
+}
+
 // 2d. brute AI: imp fireballs, states, pathfinding, bullet-hell caps
 let arenaSpot = null;
 for (let z = 40; z < 216 && !arenaSpot; z += 4) {
@@ -725,13 +779,19 @@ aiReset();
 ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setLiving"') &&
    html.includes('type="checkbox" id="setPortal"') &&
+   html.includes('type="checkbox" id="setFog"') &&
+   html.includes('type="checkbox" id="setBlood"') &&
+   html.includes('type="checkbox" id="setFilm"') &&
+   html.includes('type="checkbox" id="setDashFx"') &&
    html.includes('type="checkbox" id="setMusic"'),
-   'three shader checkboxes plus soundtrack present');
-ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 4,
+   'seven shader checkboxes plus soundtrack present');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 8,
    'settings checkboxes default checked in markup');
-ok(html.includes("SETTINGS_KEY='crystalValeShaders3'") &&
-   html.includes("'crystalValeShaders2'"),
-   'settings key v3, v2 choices migrate, soundtrack defaults on');
+ok(html.includes("SETTINGS_KEY='crystalValeShaders4'") &&
+   html.includes("'crystalValeShaders3'"),
+   'settings key v4, older choices migrate, new packs default on');
+ok(html.includes('overflow-y:auto'),
+   'settings panel scrolls for 8 rows in portrait');
 ok(!/compass/i.test(html), 'sky compass removed');
 ok(html.includes('NEW VALLEY') && html.includes('SEED '),
    'new valley control and seed display present');
@@ -820,8 +880,9 @@ function bootFresh(storageData, glMode, search) {
     JSON.stringify({ post: false, living: false, portal: false }) };
   const b = bootFresh(storage, 'ok');
   const s0 = b.CV.settings();
-  ok(s0.post && s0.living && s0.portal && s0.music && s0.active,
-     'settings default all on incl soundtrack, old key ignored');
+  ok(s0.post && s0.living && s0.portal && s0.fog && s0.blood &&
+     s0.film && s0.dashfx && s0.music && s0.active,
+     'settings default all on incl new packs, old key ignored');
   ok(b.glCalls() > 0 && s0.glState === 'ready',
      'GL initialises on load with defaults on');
   ok(b.els.setPost.checked && b.els.setLiving.checked &&
@@ -831,8 +892,8 @@ function bootFresh(storageData, glMode, search) {
   b.els.setPost.listeners.change.forEach(fn => fn());
   ok(!b.CV.settings().post && b.CV.settings().active,
      'checkbox turns post FX off, others stay on');
-  ok(JSON.parse(storage.crystalValeShaders3).post === false,
-     'shader choice persisted to v3 localStorage');
+  ok(JSON.parse(storage.crystalValeShaders4).post === false,
+     'shader choice persisted to v4 localStorage');
   b.CV.start(); b.CV.render();
   ok(b.fakeGL.draws > 0 && b.fakeGL.uploads > 0,
      'GL post pass draws and uploads frame');
@@ -841,7 +902,9 @@ function bootFresh(storageData, glMode, search) {
   ok(b.CV.settings().portal && b.CV.settings().active,
      'portal pack works without post FX');
   b.CV.setSetting('portal', false);
-  ok(!b.CV.settings().active, 'all off returns to plain canvas');
+  ok(b.CV.settings().active, 'new packs keep shaders active alone');
+  ['fog', 'blood', 'film', 'dashfx'].forEach(k => b.CV.setSetting(k, false));
+  ok(!b.CV.settings().active, 'all shader packs off returns to plain canvas');
   // settings pause + P key toggle
   b.CV.openSettings();
   ok(b.CV.settings().open && b.CV.settings().paused,
@@ -852,8 +915,8 @@ function bootFresh(storageData, glMode, search) {
   // reboot with stored all-off choices restores them, no GL created
   const b2 = bootFresh(storage, 'ok');
   const s2 = b2.CV.settings();
-  ok(!s2.post && !s2.living && !s2.portal && !s2.active &&
-     b2.glCalls() === 0,
+  ok(!s2.post && !s2.living && !s2.portal && !s2.fog && !s2.blood &&
+     !s2.film && !s2.dashfx && !s2.active && b2.glCalls() === 0,
      'stored all-off choices persist over defaults');
   // ?seed= reproduces a valley on boot
   const b3 = bootFresh({}, 'ok', '?seed=777');
@@ -867,7 +930,8 @@ function bootFresh(storageData, glMode, search) {
      'WebGL failure falls back, shaders inactive');
   ok(b.els.shaderNote.style.display === 'block' &&
      b.els.setPost.disabled && b.els.setLiving.disabled &&
-     b.els.setPortal.disabled,
+     b.els.setPortal.disabled && b.els.setFog.disabled &&
+     b.els.setBlood.disabled && !b.els.setMusic.disabled,
      'unavailable note shown, checkboxes disabled');
   b.CV.start();
   for (let i = 0; i < 30; i++) b.CV.update(1 / 60);

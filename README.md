@@ -87,13 +87,20 @@ Open `index.html`, or play the GitHub Pages build.
   everything for a moment, thunder rumbling after. Always on, not a
   shader setting.
 - Page zoom is locked: no pinch zoom, no double-tap zoom.
-- Settings (FX button beside the timer, Esc, or P) has three shader
+- Settings (FX button beside the timer, Esc, or P) has seven shader
   checkboxes plus a Soundtrack toggle, all on by default, choices
-  remembered on the device:
+  remembered on the device (panel scrolls on short screens):
   Hell post FX (heat haze, glow, damage fringe, low-health vignette),
   Living sky and lava (smoke sky, flowing lava),
-  Portal menu and win (portal backdrop, shard shockwave), and
-  Soundtrack (adaptive score, below).
+  Portal menu and win (portal backdrop, shard shockwave),
+  Depth fog and god rays (distance fog from a depth texture, denser
+  low in the lava basin, lightning lifts it, 12-tap sun streaks),
+  Blood screen FX (procedural splatter on hits, harder on crits,
+  decaying over seconds, low-health edge pulse, overheal glow),
+  Film grain and grade (animated grain, slight barrel, contrast),
+  Dash speed lines (radial streaks on dash and double jump), and
+  Soundtrack (adaptive score, below). Each pack toggles on its own;
+  HUD and crosshair stay crisp on the overlay.
   Opening settings pauses the game. With all three off the game is the
   plain 2D canvas version. If WebGL2
   is unavailable or a shader fails to compile, the game falls back to
@@ -147,4 +154,4 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.
+Latest: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.

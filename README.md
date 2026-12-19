@@ -168,9 +168,15 @@ Open `index.html`, or play the GitHub Pages build.
 - Animated lava, floating embers, and a fully procedural WebAudio
   soundtrack plus layered sound effects. No audio files, no samples,
   original composition. The score adapts: quiet running gets a sparse
-  low drone, heartbeat kick, distant metal and delay-soaked plucks;
-  combat brings driving kick, snare and hats under a syncopated low
-  distorted riff at 140 BPM. Intensity follows alert brutes, fireballs
+  drop A drone, heartbeat kick, distant metal and quiet delay plucks;
+  combat is a distorted guitar/bass chug riff in drop A (55 Hz root),
+  open-string hits grouped 1-2-1-3-1-1 with rests between groups,
+  palm-muted with chromatic accents at 118 BPM. Kick hits exactly
+  on chug group accents, snare sits alone on beats 2 and 4 with no
+  riff, kick or hat on those steps, every fourth bar turns around
+  with a chromatic walk and tom fill, and a sustained melodic loop
+  enters and leaves every 8 bars. Plucks and metal leave
+  once combat starts. Intensity follows alert brutes, fireballs
   in flight, recent damage and low health, crossfading over bars.
   Menu is a low drone; win and death have stingers. M mutes
   everything, the Soundtrack checkbox turns music off only. Enemy
@@ -188,4 +194,6 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: FOES enemy counter beside KILLS, health regenerates 6 HP/s under 100 after 2s without damage (same rate overheal decays), double dash unlocks at shard 6 with two banked charges refilling sequentially. Before that: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.
+Latest: soundtrack rework, drop A distorted chug riff grouped
+1-2-1-3-1-1 in combat, plucks only in quiet moments, weapon label
+readability fix. Before that: FOES enemy counter beside KILLS, health regenerates 6 HP/s under 100 after 2s without damage (same rate overheal decays), double dash unlocks at shard 6 with two banked charges refilling sequentially. Before that: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.

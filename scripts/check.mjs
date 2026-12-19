@@ -2261,7 +2261,7 @@ function bootFresh(storageData, glMode, search) {
   };
   aiReset();
   ok(CV.audio.init(actx, true), 'audio init with stub context');
-  ok(CV.audio.state().bpm === 140, 'soundtrack tempo 140 BPM');
+  ok(CV.audio.state().bpm === 118, 'soundtrack tempo 118 BPM');
   // each named SFX schedules layered nodes
   const names = ['shoot','dry','reload','hit','kill','miniKill','splitter',
     'clang','hurt','crit','melee','lava','windup','throw','sniper',
@@ -2311,10 +2311,106 @@ function bootFresh(storageData, glMode, search) {
   ok(kinds.has('kick') && kinds.has('snare') && kinds.has('riff') &&
      kinds.has('drone') && kinds.has('hat'),
      'combat layers schedule: ' + [...kinds].join(','));
-  const stepDur = 60 / 140 / 4;
+  const stepDur = 60 / 118 / 4;
   const offGrid = notes.filter(n =>
     Math.abs(n.when / stepDur - Math.round(n.when / stepDur)) > 0.6);
   ok(offGrid.length === 0, 'scheduler notes land on 16th grid');
+  // drop A chug riff: 1-2-1-3-1-1 grouping, rests between groups
+  const riffNotes = notes.filter(n => n.kind === 'riff');
+  const byBar = {};
+  riffNotes.forEach(n => { (byBar[n.bar] = byBar[n.bar] || []).push(n); });
+  const fullBars = Object.values(byBar).filter(b => b.length === 9);
+  const groupings = fullBars.map(b => {
+    const steps = b.map(n => n.step % 16).sort((a, c) => a - c);
+    const runs = [1];
+    for (let i = 1; i < steps.length; i++)
+      if (steps[i] === steps[i - 1] + 1) runs[runs.length - 1]++;
+      else runs.push(1);
+    return runs.join('-');
+  });
+  ok(fullBars.length >= 2 &&
+     groupings.every(g => g === '1-2-1-3-1-1'),
+     'riff grouping 1-2-1-3-1-1 in ' + fullBars.length +
+     ' full bars: ' + groupings.join(' '));
+  const openHits = riffNotes.filter(n => n.semi === 0);
+  const chroma = riffNotes.filter(n => [1, 3, 6, 12].includes(n.semi));
+  ok(openHits.length > riffNotes.length * 0.7 &&
+     openHits.every(n => Math.abs(n.freq - 55) < 0.01) &&
+     chroma.length > 0,
+     'open A root 55Hz dominates, chromatic accents present (' +
+     openHits.length + '/' + riffNotes.length + ' open)');
+  ok(CV.audio.state().root === 55 && CV.audio.state().drive >= 60 &&
+     CV.audio.state().riffGain > 1,
+     'drop A root, heavy drive ' + CV.audio.state().drive +
+     ', riff bus front');
+  ok(!kinds.has('pluck') && !kinds.has('metal'),
+     'no pluck/metal popcorn at combat intensity');
+  const kickSteps = new Set(notes.filter(n => n.kind === 'kick')
+    .map(n => n.step % 16));
+  ok([...kickSteps].some(s => s % 4 !== 0),
+     'kick locks to syncopated riff accents, steps ' +
+     [...kickSteps].sort((a, b) => a - b).join(','));
+  // arrangement: kick = chug accents only, snare alone on 2 and 4,
+  // fourth-bar turnaround, melodic loop flips every 8 bars.
+  // Run long enough to cover full 8-bar on and off blocks.
+  CV.audio.setIntensity(0.95);
+  for (let i = 0; i < 320; i++) { actx.currentTime += 0.11; CV.audio.tick(); }
+  const arr = CV.audio.state().notes;
+  const arrByBar = {};
+  arr.forEach(n => { (arrByBar[n.bar] = arrByBar[n.bar] || []).push(n); });
+  const completeBars = Object.keys(arrByBar).map(Number).filter(b =>
+    arrByBar[b].filter(n => n.kind === 'riff').length === 9 &&
+    arrByBar[b].filter(n => n.kind === 'snare').length === 2);
+  let kickOk = completeBars.length >= 16, snareOk = kickOk;
+  completeBars.forEach(b => {
+    const bn = arrByBar[b];
+    const accents = bn.filter(n => n.kind === 'riff' && n.accent)
+      .map(n => n.step % 16).sort((a, c) => a - c).join(',');
+    const kicks = bn.filter(n => n.kind === 'kick')
+      .map(n => n.step % 16).sort((a, c) => a - c).join(',');
+    if (accents !== kicks) kickOk = false;
+    const snares = bn.filter(n => n.kind === 'snare')
+      .map(n => n.step % 16).sort((a, c) => a - c).join(',');
+    if (snares !== '4,12') snareOk = false;
+    const clash = bn.filter(n =>
+      ['kick', 'riff', 'hat', 'tom', 'melody', 'stab'].includes(n.kind) &&
+      (n.step % 16 === 4 || n.step % 16 === 12));
+    if (clash.length) snareOk = false;
+  });
+  ok(kickOk, 'kick steps equal chug accent steps in ' +
+     completeBars.length + ' complete bars');
+  ok(snareOk, 'snare alone on beats 2 and 4, no kick/riff/hat there');
+  // turnaround: bar 4 of each phrase walks 6-7-10-12 + tom fill,
+  // bars 1-3 do not, and the next bar resolves to open A
+  const turnBars = completeBars.filter(b => b % 4 === 3);
+  const plainBars = completeBars.filter(b => b % 4 !== 3);
+  const semisOf = b => arrByBar[b].filter(n => n.kind === 'riff')
+    .sort((a, c) => a.step - c.step).map(n => n.semi);
+  const turnOk = turnBars.length >= 3 && turnBars.every(b => {
+    const semis = semisOf(b);
+    const toms = arrByBar[b].filter(n => n.kind === 'tom')
+      .map(n => n.step % 16).sort((a, c) => a - c).join(',');
+    const next = arrByBar[b + 1];
+    const resolves = !next || next.filter(n => n.kind === 'riff')
+      .sort((a, c) => a.step - c.step)[0].semi === 0;
+    return semis.slice(5).join(',') === '6,7,10,12' &&
+      toms === '13,15' && resolves;
+  }) && plainBars.every(b =>
+    !arrByBar[b].some(n => n.kind === 'tom') &&
+    semisOf(b).slice(5).join(',') !== '6,7,10,12');
+  ok(turnOk, 'every fourth bar turnaround walk 6-7-10-12 + tom fill, resolves to open A');
+  // melodic loop: present only in alternate 8-bar blocks
+  const melBars = completeBars.filter(b =>
+    arrByBar[b].some(n => n.kind === 'melody'));
+  const quietBars = completeBars.filter(b =>
+    !arrByBar[b].some(n => n.kind === 'melody'));
+  const melOk = melBars.length >= 4 && quietBars.length >= 4 &&
+    melBars.every(b => Math.floor(b / 8) % 2 === 1) &&
+    quietBars.some(b => Math.floor(b / 8) % 2 === 0) &&
+    arr.filter(n => n.kind === 'melody')
+      .every(n => n.step % 16 !== 4 && n.step % 16 !== 12);
+  ok(melOk, 'melodic loop in alternate 8-bar blocks (' +
+     melBars.length + ' on bars, ' + quietBars.length + ' off bars)');
   // intensity rises with alert brutes, falls when quiet
   aiReset();
   CV.enemies.slice(0, 6).forEach((e, i) => {

@@ -104,6 +104,14 @@ sandbox.location = { search: '?seed=1337' };
 vm.createContext(sandbox);
 vm.runInContext(src, sandbox, { filename: 'index.html<script>' });
 const CV = sandbox.CrystalVale;
+// shards float on a 2.4s cycle: set the clock to a shard trough or
+// peak so collect tests are deterministic
+function shardAt(c, ang) {
+  const T = CV.shardTiming.period;
+  CV.G.time = (((ang - c.phase) / (2 * Math.PI)) * T % T + T) % T;
+}
+function shardLow(c) { CV.G.lockLeft = 0; shardAt(c, -Math.PI / 2); }
+function shardHigh(c) { shardAt(c, Math.PI / 2); }
 ok(!!CV, 'boots and exposes CrystalVale');
 ok(CV.state().mode === 'menu', 'starts in menu');
 ok(CV.state().trees >= 100, 'trees >= 100 (' + CV.state().trees + ')');
@@ -166,7 +174,7 @@ ok(!e.alive && CV.state().kills >= 1, '3 hits kill brute, kill counted');
 // crystal collect + win
 for (const c of CV.crystals) {
   if (c.taken) continue;
-  CV.teleport(c.x, c.z);
+  shardLow(c); CV.teleport(c.x, c.z);
   CV.update(1 / 60);
 }
 ok(CV.state().got === 10, 'all 10 shards collectable');
@@ -1053,7 +1061,9 @@ function bootFresh(storageData, glMode, search) {
   CV.crystals[1].taken = false;
   CV.crystals[1].x = 128; CV.crystals[1].z = 98;
   target.x = 128; target.z = 128;
+  target.y = CV.heightAt(128, 128);
   CV.G.health = 50;
+  shardLow(target);
   CV.update(1 / 60);
   const info2 = CV.shardArrow();
   ok(CV.G.got === 1 && info2 && Math.abs(info2.dist - 30) < 0.01,
@@ -1328,7 +1338,7 @@ function bootFresh(storageData, glMode, search) {
   CV.start();
   ok(CV.enemies.length === 10, 'run starts with 10 home brutes');
   CV.G.health = 100;
-  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  shardLow(CV.crystals[0]); CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
   CV.update(1 / 60);
   ok(CV.G.got === 1 && CV.enemies.length === 12,
      'shard 1 spawns exactly 2 brutes');
@@ -1341,7 +1351,8 @@ function bootFresh(storageData, glMode, search) {
       CV.trees.every(t => Math.hypot(e.x - t.x, e.z - t.z) >
         CV.treeRadius(t) + 0.5);
   }), 'spawn ring valid: distance band, dry, clear of trees');
-  ok(/2 BRUTES/.test(CV.G.toast), 'toast announces spawn count');
+  ok(CV.G.toast === 'KILL 1 BRUTE TO WAKE THE SHARD',
+     'toast announces lock kills after shard 1');
   CV.G.health = 100;
   for (let i = 0; i < 24; i++) CV.update(1 / 60);
   ok(CV.G.health === 100, 'materialising brutes cannot attack yet');
@@ -1353,7 +1364,7 @@ function bootFresh(storageData, glMode, search) {
     const before = CV.enemies.length;
     CV.G.health = 100; CV.G.invulnT = 2;
     const c = CV.crystals.find(c2 => !c2.taken);
-    CV.teleport(c.x, c.z);
+    shardLow(c); CV.teleport(c.x, c.z);
     CV.update(1 / 60);
     if (n === 6) ok(CV.enemies.length - before === 7,
       'shard 6 spawns exactly 7 brutes');
@@ -1365,7 +1376,7 @@ function bootFresh(storageData, glMode, search) {
     const before = CV.enemies.length;
     CV.G.health = 100; CV.G.invulnT = 2;
     const c = CV.crystals.find(c2 => !c2.taken);
-    CV.teleport(c.x, c.z);
+    shardLow(c); CV.teleport(c.x, c.z);
     CV.update(1 / 60);
     if (n === 9) ok(CV.enemies.length - before === 10,
       'shard 9 spawns exactly 10 brutes');
@@ -1379,7 +1390,7 @@ function bootFresh(storageData, glMode, search) {
   ok(CV.enemies.length === 10 && CV.G.got === 0,
      'restart clears spawned brutes');
   // spawned brute can damage the player
-  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  shardLow(CV.crystals[0]); CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
   CV.update(1 / 60);
   const sb = CV.enemies[10];
   CV.enemies.forEach(e => { if (e !== sb) e.alive = false; });
@@ -1496,7 +1507,7 @@ function bootFresh(storageData, glMode, search) {
   CV.update(1 / 60);
   ok(CV.G.health === 125, 'vial at 100 overheals to 125');
   // shard at 100 overheals +20
-  CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
+  shardLow(CV.crystals[0]); CV.teleport(CV.crystals[0].x, CV.crystals[0].z);
   CV.G.health = 100;
   CV.update(1 / 60);
   ok(CV.G.health === 120, 'shard at 100 overheals to 120');
@@ -2271,33 +2282,332 @@ function bootFresh(storageData, glMode, search) {
   CV.keys['w'] = false;
   const base = Math.hypot(CV.player.x - x0, CV.player.z - z0);
   aiReset();
-  CV.G.speedBoostT = 10;
+  CV.G.speedBoostT = 5;
   const x1 = CV.player.x, z1 = CV.player.z;
   CV.setYaw(0); CV.keys['w'] = true;
   for (let i = 0; i < 60; i++) CV.update(1 / 60);
   CV.keys['w'] = false;
   const boosted = Math.hypot(CV.player.x - x1, CV.player.z - z1);
-  ok(boosted > base * 1.3 && boosted < base * 1.5,
-     'speed boost x1.4 run speed (' + base.toFixed(1) + ' to ' +
+  ok(boosted > base * 1.15 && boosted < base * 1.35,
+     'speed boost x1.25 run speed (' + base.toFixed(1) + ' to ' +
      boosted.toFixed(1) + 'u in 1s)');
-  // refresh does not compound, expiry at 10s
+  // refresh does not compound, expiry at 5s
   CV.teleport(x1, z1); CV.setYaw(0);
-  CV.G.speedBoostT = 10;
+  CV.G.speedBoostT = 5;
   const x2 = CV.player.x, z2 = CV.player.z;
   CV.keys['w'] = true;
   for (let i = 0; i < 60; i++) CV.update(1 / 60);
   CV.keys['w'] = false;
   const again = Math.hypot(CV.player.x - x2, CV.player.z - z2);
   ok(Math.abs(again - boosted) < 1.5, 'boost refresh does not compound');
-  for (let i = 0; i < 60 * 10; i++) CV.update(1 / 60);
-  ok(CV.G.speedBoostT <= 0, 'speed boost expires after 10s');
+  for (let i = 0; i < 60 * 5; i++) CV.update(1 / 60);
+  ok(CV.G.speedBoostT <= 0, 'speed boost expires after 5s');
   // shard collect triggers boost
   aiReset();
   const c = CV.crystals[0];
-  CV.teleport(c.x, c.z);
+  shardLow(c); CV.teleport(c.x, c.z);
   CV.update(1 / 60);
-  ok(CV.G.got === 1 && CV.G.speedBoostT > 9,
-     'collecting a shard gives 10s speed boost');
+  ok(CV.G.got === 1 && CV.G.speedBoostT > 4 &&
+     CV.G.speedBoostT <= 5,
+     'collecting a shard gives 5s speed boost');
+}
+
+
+// 2g5. floating shards: bob timing gate on pickup
+{
+  const T = CV.shardTiming;
+  ok(T.period === 2.4 && T.amp === 0.85 && T.reach === 1.75,
+     'shard bob 2.4s period, 0.85u amplitude, 1.75u reach');
+  const c0 = CV.crystals[0];
+  shardLow(c0);
+  ok(Math.abs(CV.shardBob(c0) + 0.85) < 0.01 &&
+     Math.abs(CV.shardCenterY(c0) - c0.y - 1.05) < 0.01,
+     'trough: centre 1.05u over pad');
+  shardHigh(c0);
+  ok(Math.abs(CV.shardBob(c0) - 0.85) < 0.01 &&
+     Math.abs(CV.shardCenterY(c0) - c0.y - 2.75) < 0.01,
+     'peak: centre 2.75u over pad');
+  ok(Math.abs(CV.shardBob(c0, 0.7) - CV.shardBob(c0, 0.7 + 2.4)) < 1e-9 &&
+     Math.abs(CV.shardBob(c0, 0.7) + CV.shardBob(c0, 0.7 + 1.2)) < 1e-9,
+     'bob repeats every 2.4s, inverts at half period');
+  const phases = new Set(CV.crystals.map(c => c.phase.toFixed(3)));
+  ok(phases.size === 10, 'every shard phase offset differs');
+  // walk-collectable fraction of the cycle, standing on the pad
+  aiReset();
+  CV.teleport(c0.x, c0.z); CV.player.yOff = 0;
+  let inReach = 0;
+  for (let i = 0; i < 2400; i++) {
+    CV.G.time = i * 2.4 / 2400;
+    if (CV.shardInReach(c0)) inReach++;
+  }
+  const frac = inReach / 2400;
+  ok(frac > 0.38 && frac < 0.5,
+     'walk-collectable ' + Math.round(frac * 100) + '% of cycle');
+  // trough still reachable standing 0.5u downhill of the pad
+  shardLow(c0); CV.player.yOff = -0.5;
+  ok(CV.shardInReach(c0), 'trough reachable 0.5u downhill');
+  CV.player.yOff = 0;
+  // low phase: walk in and collect
+  aiReset();
+  CV.teleport(c0.x, c0.z); shardLow(c0);
+  CV.update(1 / 60);
+  ok(CV.G.got === 1 && c0.taken, 'low phase walk-collects');
+  // high phase: walking in does nothing, then it sinks and collects
+  aiReset();
+  CV.teleport(c0.x, c0.z); shardHigh(c0);
+  for (let i = 0; i < 6; i++) CV.update(1 / 60);
+  ok(CV.G.got === 0 && !c0.taken, 'high phase not walk-collectable');
+  shardLow(c0); CV.update(1 / 60);
+  ok(CV.G.got === 1, 'same shard collects once it sinks');
+  // peak grab mid-jump: apex 1.82u, even 1.2u up is enough
+  aiReset();
+  CV.teleport(c0.x, c0.z); shardHigh(c0);
+  CV.player.yOff = 1.2; CV.player.vy = 0; CV.player.grounded = false;
+  CV.update(1 / 60);
+  ok(CV.G.got === 1, 'jump grab collects at peak');
+  // shimmer tick when a nearby shard sinks into range
+  aiReset();
+  CV.crystals.forEach(c => { if (c !== c0) c.taken = true; });
+  const c0y = c0.y;
+  CV.teleport(c0.x + 5, c0.z);
+  c0.y = CV.heightAt(CV.player.x, CV.player.z);
+  shardHigh(c0);
+  CV.update(1 / 60);
+  const ticks = (CV.audio.state().sfxCount.shardTick || 0);
+  shardLow(c0); CV.update(1 / 60);
+  ok((CV.audio.state().sfxCount.shardTick || 0) === ticks + 1,
+     'shardTick fires entering grab range nearby');
+  ok(CV.G.got === 0, 'tick range is not collect range');
+  c0.y = c0y;
+}
+
+// 2g6. hit-slow: damage bogs you down, dash clears it
+{
+  aiReset();
+  CV.damagePlayer(9);
+  ok(CV.G.slowMul === 0.6 && Math.abs(CV.G.slowT - 0.8) < 0.001,
+     'normal hit: x0.6 speed for 0.8s');
+  // measured run speed while slowed
+  const runDist = () => {
+    aiReset();
+    const x0 = CV.player.x, z0 = CV.player.z;
+    CV.setYaw(0); CV.keys['w'] = true;
+    for (let i = 0; i < 30; i++) CV.update(1 / 60);
+    CV.keys['w'] = false;
+    return Math.hypot(CV.player.x - x0, CV.player.z - z0);
+  };
+  const baseRun = runDist();
+  aiReset(); CV.damagePlayer(9);
+  const x1 = CV.player.x, z1 = CV.player.z;
+  CV.setYaw(0); CV.keys['w'] = true;
+  for (let i = 0; i < 30; i++) CV.update(1 / 60);
+  CV.keys['w'] = false;
+  const slowedRun = Math.hypot(CV.player.x - x1, CV.player.z - z1);
+  const ratio = slowedRun / baseRun;
+  ok(ratio > 0.5 && ratio < 0.7,
+     'slowed run x' + ratio.toFixed(2) + ' of base');
+  // crit slow is stronger and longer
+  aiReset(); CV.damagePlayer(18, false, true);
+  ok(CV.G.slowMul === 0.45 && Math.abs(CV.G.slowT - 1.1) < 0.001,
+     'crit hit: x0.45 speed for 1.1s');
+  // refresh never compounds, stronger slow wins
+  CV.damagePlayer(9);
+  ok(CV.G.slowMul === 0.45 && CV.G.slowT >= 1.1 - 0.001,
+     'normal hit does not weaken crit slow');
+  aiReset(); CV.damagePlayer(9); CV.damagePlayer(9);
+  ok(CV.G.slowMul === 0.6, 'repeat hits do not compound slow');
+  CV.G.slowT = 0.2; CV.damagePlayer(9);
+  ok(Math.abs(CV.G.slowT - 0.8) < 0.001, 'new hit refreshes slow timer');
+  // expiry restores full speed
+  for (let i = 0; i < 60; i++) CV.update(1 / 60);
+  ok(CV.G.slowT === 0 && CV.G.slowMul === 1,
+     'slow expires, full speed restored');
+  // dash clears the slow
+  aiReset(); CV.damagePlayer(18, false, true);
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashT > 0 && CV.G.slowT === 0 && CV.G.slowMul === 1,
+     'dash works while slowed and clears the slow');
+  // lava ticks do not slow
+  aiReset(); CV.damagePlayer(1, true);
+  ok(CV.G.slowT === 0 && CV.G.slowMul === 1, 'lava tick does not slow');
+  // SLOWED HUD renders
+  CV.damagePlayer(9); CV.render();
+  ok(true, 'SLOWED indicator renders');
+}
+
+
+// 2g7. balance levers: intercept arc, projectile scaling, shard lock
+{
+  // intercept spawns: wave lands in forward arc toward next shard
+  aiReset();
+  const near = CV.crystals.filter(c => !c.taken)
+    .sort((a, b) => Math.hypot(a.x - CV.player.x, a.z - CV.player.z) -
+      Math.hypot(b.x - CV.player.x, b.z - CV.player.z))[0];
+  const sdx = near.x - CV.player.x, sdz = near.z - CV.player.z;
+  const sl = Math.hypot(sdx, sdz);
+  const spawned = CV.spawnShardBrutes(3);
+  const dots = spawned.map(e => {
+    const dx = e.x - CV.player.x, dz = e.z - CV.player.z;
+    return (dx * sdx + dz * sdz) / (Math.hypot(dx, dz) * sl);
+  });
+  const meanDot = dots.reduce((a, b) => a + b, 0) / dots.length;
+  ok(spawned.length === 4 && dots.every(d => d > 0.25) &&
+     meanDot > 0.6,
+     'intercept arc toward next shard, mean dot ' +
+     meanDot.toFixed(2));
+  ok(spawned.every(e => {
+    const d = Math.hypot(e.x - CV.player.x, e.z - CV.player.z);
+    return d >= 9 && d <= 27 && CV.heightAt(e.x, e.z) > 1.15;
+  }), 'intercept spawns dry, ring distance, not on player');
+  // fireball speed +4% per shard, cap +35%
+  CV.G.got = 0;
+  ok(CV.escalation().projMul === 1, 'projectile speed x1 at shard 0');
+  CV.G.got = 5;
+  ok(Math.abs(CV.escalation().projMul - 1.2) < 1e-9,
+     'projectile speed x1.2 at shard 5');
+  CV.G.got = 9;
+  ok(Math.abs(CV.escalation().projMul - 1.35) < 1e-9,
+     'projectile speed capped x1.35 at shard 9');
+  CV.G.got = 5;
+  const thrower = CV.enemies[0];
+  thrower.alive = true; thrower.elite = ''; thrower.mini = false;
+  thrower.speedMul = 1; thrower.throwCount = 0; thrower.throwKind = '';
+  thrower.x = CV.player.x; thrower.z = CV.player.z - 12;
+  CV.fireballs.length = 0;
+  CV.throwFireballs(thrower);
+  const fbSpeed = Math.hypot(CV.fireballs[0].vx, CV.fireballs[0].vz);
+  ok(Math.abs(fbSpeed - 24) < 0.01,
+     'stock fireball 24 u/s at shard 5 (20 x 1.2)');
+  CV.G.got = 0;
+  // lock counts per shard collected: ceil((n+1)/2), 1 early, 5 late
+  aiReset();
+  let lockOk = true;
+  for (let n = 1; n <= 9; n++) {
+    const c = CV.crystals.find(c2 => !c2.taken);
+    CV.G.lockLeft = 0; CV.G.health = 100; CV.G.invulnT = 2;
+    CV.teleport(c.x, c.z); shardAt(c, -Math.PI / 2);
+    CV.update(1 / 60);
+    if (CV.G.got !== n ||
+        CV.G.lockLeft !== Math.ceil((n + 1) / 2)) lockOk = false;
+  }
+  ok(lockOk, 'lock kills 1,2,2,3,3,4,4,5,5 after shards 1-9');
+  // dormant shard does not collect, arrow shows kills left
+  aiReset();
+  const first = CV.crystals[0];
+  CV.teleport(first.x, first.z); shardAt(first, -Math.PI / 2);
+  CV.update(1 / 60);
+  ok(CV.G.got === 1 && CV.G.lockLeft === 1,
+     'first shard active, then lock 1 kill');
+  const second = CV.crystals[1];
+  CV.teleport(second.x, second.z); shardAt(second, -Math.PI / 2);
+  CV.update(1 / 60);
+  ok(CV.G.got === 1 && !second.taken,
+     'dormant shard does not collect');
+  ok(CV.shardArrow().lockLeft === 1,
+     'shard arrow carries kills-left count');
+  // infight kill does not unlock, player kill does
+  const wave = CV.enemies.filter(e => e.alive);
+  const victim = wave[0], attacker = wave[1] || wave[0];
+  victim.elite = ''; victim.hp = 1;
+  const killsBefore = CV.G.kills;
+  CV.damageEnemy(victim, 99, { attacker });
+  ok(CV.G.lockLeft === 1 && CV.G.kills === killsBefore,
+     'infight kill does not count toward lock');
+  const victim2 = CV.enemies.find(e => e.alive);
+  victim2.elite = ''; victim2.hp = 1;
+  CV.damageEnemy(victim2, 99, {});
+  ok(CV.G.lockLeft === 0 && CV.G.toast === 'THE SHARD WAKES',
+     'player kill unlocks the shard');
+  CV.teleport(second.x, second.z); shardAt(second, -Math.PI / 2);
+  CV.update(1 / 60);
+  ok(CV.G.got === 2, 'woken shard collects');
+  // auto-unlock when nothing left alive: never soft-lock
+  aiReset();
+  CV.teleport(first.x, first.z); shardAt(first, -Math.PI / 2);
+  CV.update(1 / 60);
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.update(1 / 60);
+  ok(CV.G.lockLeft === 0, 'lock auto-clears with no foes alive');
+}
+
+// 2g8. solid bodies: cannot run through brutes
+{
+  const stageBody = (ahead, mini) => {
+    aiReset();
+    const e = CV.enemies[0];
+    e.alive = true; e.elite = ''; e.mini = !!mini;
+    e.x = CV.player.x; e.z = CV.player.z - ahead;
+    e.homeX = e.x; e.homeZ = e.z;
+    e.state = 'stagger'; e.stateT = 999; e.vx = 0; e.vz = 0;
+    CV.setYaw(0);
+    return e;
+  };
+  const holdStill = e => { e.state = 'stagger'; e.stateT = 999; };
+  // walk straight into a brute: blocked, nudged, no contact damage
+  let e = stageBody(6, false);
+  const ez0 = e.z;
+  CV.keys['w'] = true;
+  for (let i = 0; i < 90; i++) { holdStill(e); CV.update(1 / 60); }
+  CV.keys['w'] = false;
+  const walkDist = Math.hypot(CV.player.x - e.x, CV.player.z - e.z);
+  ok(CV.player.z > e.z && walkDist >= 1.25,
+     'walk into brute blocked at ' + walkDist.toFixed(2) + 'u');
+  ok(e.z < ez0, 'brute nudged by body push-out');
+  ok(CV.G.health === 100, 'touching a brute deals no damage');
+  // dash into a brute: slides/stops, never tunnels through
+  e = stageBody(4, false);
+  CV.keys['w'] = true; CV.keys['shift'] = true;
+  for (let i = 0; i < 40; i++) { holdStill(e); CV.update(1 / 60); }
+  CV.keys['w'] = false; CV.keys['shift'] = false;
+  ok(CV.player.z > e.z &&
+     Math.hypot(CV.player.x - e.x, CV.player.z - e.z) >= 1.2,
+     'dash into brute blocked, no tunnel');
+  // max speed, big frame: boosted dash still cannot tunnel
+  e = stageBody(3, false);
+  CV.G.speedBoostT = 5;
+  CV.keys['w'] = true; CV.keys['shift'] = true;
+  for (let i = 0; i < 8; i++) { holdStill(e); CV.update(0.05); }
+  CV.keys['w'] = false; CV.keys['shift'] = false;
+  ok(CV.player.z > e.z, 'boosted dash at 20fps does not tunnel');
+  // jump clears a mini
+  e = stageBody(3, true);
+  CV.keys['w'] = true; CV.keys[' '] = true;
+  for (let i = 0; i < 70; i++) {
+    holdStill(e); CV.update(1 / 60);
+    if (i === 2) CV.keys[' '] = false;
+  }
+  CV.keys['w'] = false;
+  ok(CV.player.z < e.z - 0.5, 'jump clears mini-brute body');
+  // single jump does not clear a full brute
+  e = stageBody(3, false);
+  CV.keys['w'] = true; CV.keys[' '] = true;
+  for (let i = 0; i < 70; i++) {
+    holdStill(e); CV.update(1 / 60);
+    if (i === 2) CV.keys[' '] = false;
+  }
+  CV.keys['w'] = false;
+  ok(CV.player.z > e.z, 'single jump does not clear brute body');
+  // crowd cannot pin: diagonal slide past a row of three
+  aiReset();
+  const rowZ = CV.player.z - 5, rowX = CV.player.x;
+  const crowd = [-2, 0, 2].map((off, i) => {
+    const b = CV.enemies[i];
+    b.alive = true; b.elite = ''; b.mini = false;
+    b.x = rowX + off; b.z = rowZ; b.homeX = b.x; b.homeZ = b.z;
+    b.state = 'stagger'; b.stateT = 999; b.vx = 0; b.vz = 0;
+    return b;
+  });
+  CV.teleport(rowX + 0.7, rowZ + 5);
+  CV.setYaw(0);
+  CV.keys['w'] = true; CV.keys['d'] = true;
+  for (let i = 0; i < 150; i++) {
+    crowd.forEach(holdStill); CV.update(1 / 60);
+  }
+  CV.keys['w'] = false; CV.keys['d'] = false;
+  ok(CV.player.z < rowZ - 0.5,
+     'slides around crowd row, not pinned (z ' +
+     CV.player.z.toFixed(1) + ' vs row ' + rowZ.toFixed(1) + ')');
 }
 
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
@@ -2339,7 +2649,7 @@ function bootFresh(storageData, glMode, search) {
     'jump2','land','step','heal','vial','shard','spawn','thunder',
     'start','win','lose','ui','shotgun','super','chaingun','rocket',
     'boom','plasma','soulCharge','soulFire','weaponPickup','switch',
-    'shieldBreak'];
+    'shieldBreak','shardTick'];
   let sfxOk = true;
   for (const n of names) {
     actx.currentTime += 10;
@@ -2583,7 +2893,7 @@ function bootFresh(storageData, glMode, search) {
      html.includes("'DASH '+player.dashCharges"),
      'HUD foes label and dash button charges in source');
 
-  // health regen: 6 HP/s under 100 after 2s safe, same rate as
+  // health regen: 6 HP/s under 100 after 4s safe, same rate as
   // overheal decay over 100
   CV.start();
   CV.enemies.forEach(e => { e.alive = false; });
@@ -2597,12 +2907,12 @@ function bootFresh(storageData, glMode, search) {
   CV.update(1);
   ok(CV.G.health === 100 && CV.G.regenAcc === 0,
      'regen stops at 100');
-  // damage resets the 2s delay
+  // damage resets the 4s delay
   CV.damagePlayer(9);
   ok(CV.G.health === 91 && CV.G.sinceHurt === 0, 'damage resets regen delay');
   CV.G.hurt = 0;
-  CV.update(1); CV.update(1);
-  ok(CV.G.health === 91, 'no regen inside 2s delay (health ' +
+  CV.update(1); CV.update(1); CV.update(1); CV.update(1);
+  ok(CV.G.health === 91, 'no regen inside 4s delay (health ' +
      CV.G.health + ')');
   CV.update(1);
   ok(CV.G.health === 97, 'regen resumes after delay, 91 to 97 (health ' +
@@ -2646,7 +2956,7 @@ function bootFresh(storageData, glMode, search) {
   CV.enemies.forEach(e => { e.alive = false; });
   CV.G.got = 5;
   CV.crystals.slice(0, 5).forEach(c => { c.taken = true; });
-  CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
+  shardLow(CV.crystals[5]); CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
   CV.update(1 / 60);
   ok(CV.G.got === 6 && CV.dashMax() === 2 &&
      CV.player.dashCharges === 2 &&
@@ -2887,7 +3197,7 @@ CV.start();
 CV.enemies.forEach(e => { e.alive = false; });
 CV.G.got = 5;
 CV.crystals.slice(0, 5).forEach(c => { c.taken = true; });
-CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
+shardLow(CV.crystals[5]); CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
 CV.update(1 / 60);
 CV.render();
 writePng('frame-spawn.png');

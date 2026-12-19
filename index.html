@@ -121,6 +121,7 @@ var PAL=[[10,6,8],[198,24,28],[232,84,12],[232,214,178],[150,108,72],
  [46,36,34],[88,66,56],[138,108,84],[168,72,32],[66,38,28],
  [112,76,58],[24,14,20],[52,24,24],[176,52,22],[242,138,52],[255,196,48]];
 var DARK=[0,9,13,4,9,0,5,6,9,0,9,0,11,12,13,14];
+var BRIGHT=[0,2,15,15,7,6,7,3,14,8,7,12,9,14,15,15];
 var canvas=document.getElementById('game');
 var ctx=canvas.getContext('2d');
 var glCanvas=document.getElementById('gl');
@@ -380,8 +381,9 @@ function buildWorld(seed){
     trees.push({x:px,z:pz,y:ph,s:0.85+layoutRng()*0.55});
   }
   crystals.length=0;
-  CRYSTAL_SPOTS.forEach(function(s){
-    crystals.push({x:s.x,z:s.z,y:heightAt(s.x,s.z),taken:false});
+  CRYSTAL_SPOTS.forEach(function(s,idx){
+    crystals.push({x:s.x,z:s.z,y:heightAt(s.x,s.z),taken:false,
+      phase:idx*1.3,inReach:false});
   });
   enemies.length=0;
   ENEMY_SPOTS.forEach(function(s){enemies.push(makeEnemy(s.x,s.z));});
@@ -422,6 +424,7 @@ function makeEnemy(x,z){return {x:x,z:z,homeX:x,homeZ:z,hp:3,alive:true,
 function escHpBonus(){return Math.min(3,Math.floor(G.got/2));}
 function escSpeedMul(){return 1+Math.min(0.25,G.got*0.04);}
 function escCoolMul(){return 1-Math.min(0.30,G.got*0.05);}
+function escProjMul(){return 1+Math.min(0.35,G.got*0.04);} /* fireballs +4%/shard cap +35% */
 function eliteHp(e){
   if(e.mini)return 2+(G.got>=4?1:0);
   var base=e.elite==='shield'?5:(e.elite==='mortar'?4:3);
@@ -823,7 +826,7 @@ var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,regenAcc:0,sinceHurt:99,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
-  blood:0,critFx:0,dashFx:0,speedBoostT:0};
+  blood:0,critFx:0,dashFx:0,speedBoostT:0,slowT:0,slowMul:1,slowMax:0.8,lockLeft:0,lockTotal:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dashCharges:1,dvx:0,dvz:0,dashWas:false};
@@ -843,6 +846,25 @@ var btnOn={btnFire:false,btnJump:false,btnDash:false,btnWeapon:false,
   gearBtn:false};
 var stickVis={show:false,x:0,y:0,dx:0,dy:0};
 function dashMax(){return G.got>=6?2:1;} /* double dash from shard 6 */
+/* blood shards float: sine bob, 2.4s period, phase offset per shard.
+   Centre rides 1.05..2.75u over the pad. Pickup needs the centre
+   within reach of your feet (1.75u up, 1.2u down), so the low half
+   of the cycle is walk-collectable and the peak needs a jump:
+   single jump apex 1.82u clears it with room. Low phase always
+   reachable on foot, even standing 0.5u downhill of the pad. */
+var SHARD_PERIOD=2.4,SHARD_AMP=0.85,SHARD_BASE=0.95,SHARD_H=1.9;
+var SHARD_REACH=1.75;
+function shardBob(c,t){
+  return Math.sin((t===undefined?G.time:t)*
+    (6.283185307179586/SHARD_PERIOD)+c.phase)*SHARD_AMP;
+}
+function shardCenterY(c,t){
+  return c.y+SHARD_BASE+shardBob(c,t)+SHARD_H/2;
+}
+function shardInReach(c){
+  var d=shardCenterY(c)-(heightAt(player.x,player.z)+player.yOff);
+  return d<=SHARD_REACH&&d>=-1.2;
+}
 function syncDashBtn(){
   if(!dashBtnEl||!dashBtnEl.classList)return;
   if(player.dashCharges<=0)dashBtnEl.classList.add('cool');
@@ -861,8 +883,8 @@ function resetRun(){
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.regenAcc=0;G.sinceHurt=99;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;G.blood=0;G.critFx=0;G.dashFx=0;
-  G.speedBoostT=0;
-  crystals.forEach(function(c){c.taken=false;});
+  G.speedBoostT=0;G.slowT=0;G.slowMul=1;G.lockLeft=0;G.lockTotal=0;
+  crystals.forEach(function(c){c.taken=false;c.inReach=false;});
   enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
   nextEnemyId=enemies.length;
   enemies.forEach(function(e){initEnemy(e);});
@@ -1150,6 +1172,10 @@ function sfx(name,x,z){
     T(300,90,0.2,'sine',0.12);
   }else if(name==='dashReady'){
     T(660,990,0.09,'sine',0.08);
+  }else if(name==='shardTick'){
+    /* soft shimmer: shard just sank into grab range */
+    T(1320,1980,0.16,'sine',0.045,{delay:true,prio:0});
+    N(0.1,0.03,5200,7400,'highpass',{prio:0});
   }else if(name==='jump'||name==='jump2'){
     var j2=name==='jump2';
     N(0.16,0.12,j2?900:600,j2?2200:1300,'bandpass',{q:1.4});
@@ -1680,7 +1706,11 @@ function damageEnemy(e,dmg,opts){
   spawnParticles(e.x,by,e.z,1,8,4);
   if(e.hp<=0){
     e.alive=false;
-    if(!opts.attacker)G.kills++; /* infight kills: no player credit */
+    var wokeShard=false;
+    if(!opts.attacker){ /* infight kills: no credit, no lock progress */
+      G.kills++;
+      if(G.lockLeft>0){G.lockLeft--;wokeShard=G.lockLeft===0;}
+    }
     addHeat(0.12);
     sfx(e.elite==='splitter'?'splitter':
       (e.mini?'miniKill':'kill'),e.x,e.z);
@@ -1708,6 +1738,7 @@ function damageEnemy(e,dmg,opts){
     spawnParticles(e.x,by,e.z,1,10,5);
     if(e.elite!=='splitter')
       showToast(e.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
+    if(wokeShard){showToast('THE SHARD WAKES');sfx('shardTick',player.x,player.z);}
   }else{sfx('hit',e.x,e.z);addHeat(0.06);}
   return true;
 }
@@ -1955,10 +1986,18 @@ function updateWeapons(dt){
   }
   updatePshots(dt);
 }
-function damagePlayer(n,quiet){
+function damagePlayer(n,quiet,crit){
   if(G.mode!=='playing')return;
   if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
   G.health-=n;G.hurt=0.45;G.sinceHurt=0;addHeat(0.18);
+  /* hit-slow: a hit bogs you down, crits worse. Refresh takes the
+     stronger slow and the longer timer, never compounds. Lava
+     ticks (quiet) do not slow, wading already does. Dash clears. */
+  if(!quiet){
+    var mul=crit?0.45:0.6,dur=crit?1.1:0.8;
+    if(G.slowT<=0||mul<G.slowMul)G.slowMul=mul;
+    G.slowT=Math.max(G.slowT,dur);G.slowMax=G.slowT;
+  }
   G.blood=clamp(G.blood+n/38,0,1); /* blood screen splatter */
   if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
@@ -1981,6 +2020,41 @@ function collideTreesPlayer(){
       var d=Math.sqrt(d2);
       player.x=t.x+dx/d*r;player.z=t.z+dz/d*r;
     }
+  }
+}
+/* solid bodies: you cannot run through a brute. Push-out both
+   ways, player takes 80% and the brute nudges 20%, two passes so
+   a crowd cannot pin you: tangential slide survives, only the
+   into-body component is cancelled. Runs inside the movement
+   substeps, so a dash slides around a body instead of tunnelling
+   through it. Height gate: feet above body top minus 0.3 clears
+   it, so a jump clears a mini (1.35u), a single jump does not
+   clear a brute (2.7u), a double jump does. Materialising
+   brutes are ghosts. No contact damage for touching. */
+function enemyBody(e){
+  if(e.mini)return {r:0.55,h:1.35};
+  if(e.elite==='shield'||e.elite==='splitter')return {r:1.1,h:2.8};
+  if(e.elite==='mortar')return {r:1.0,h:3.0};
+  return {r:0.95,h:2.7};
+}
+function collideEnemiesPlayer(){
+  for(var pass=0;pass<2;pass++)
+  for(var i=0;i<enemies.length;i++){
+    var e=enemies[i];
+    if(!e.alive||e.state==='materialise')continue;
+    var dx=player.x-e.x,dz=player.z-e.z;
+    if(dx>2.2||dx<-2.2||dz>2.2||dz<-2.2)continue;
+    var b=enemyBody(e),rSum=b.r+0.45;
+    var feet=(heightAt(player.x,player.z)+player.yOff)-
+      heightAt(e.x,e.z);
+    if(feet>b.h-0.3)continue; /* jumped clear over the body */
+    var d2=dx*dx+dz*dz;
+    if(d2>=rSum*rSum)continue;
+    var d=Math.sqrt(d2);
+    if(d<0.001){player.x=e.x+rSum;continue;}
+    var overlap=rSum-d,nx=dx/d,nz=dz/d;
+    player.x+=nx*overlap*0.8;player.z+=nz*overlap*0.8;
+    e.x-=nx*overlap*0.2;e.z-=nz*overlap*0.2;
   }
 }
 /* shard escalation: collecting shard n spawns n+1 brutes in a ring
@@ -2006,11 +2080,25 @@ function spawnShardBrutes(n,speedMul,forceElite){
   /* ring tightens per shard: 14-24u early, 10-18u by shard 6 */
   var ringMin=Math.max(10,14-G.got*0.67);
   var ringMax=Math.max(18,24-G.got);
-  var baseAng=rng()*6.283;
+  /* intercept arc: wave spawns between you and the next shard,
+     spread +-57 degrees around that line, so running the arrow
+     means running into the wave. No next shard: plain ring. */
+  var next=null,nextD=1e18;
+  crystals.forEach(function(c){
+    if(c.taken)return;
+    var ndx=c.x-player.x,ndz=c.z-player.z,nd=ndx*ndx+ndz*ndz;
+    if(nd<nextD){nextD=nd;next=c;}
+  });
+  var baseAng=next?Math.atan2(next.x-player.x,next.z-player.z)
+    :rng()*6.283;
+  var arcOff=function(idx){
+    return next?(count>1?(idx/(count-1)-0.5)*2.0:0)
+      :idx*6.283/count;
+  };
   for(var i=0;i<count;i++){
     var best=null,bestScore=-1e9;
     for(var t2=0;t2<70;t2++){
-      var ang=baseAng+i*6.283/count+(rng()-0.5)*0.55;
+      var ang=baseAng+arcOff(i)+(rng()-0.5)*(next?0.3:0.55);
       var rad=ringMin+rng()*(ringMax-ringMin);
       var x=player.x+Math.sin(ang)*rad,z=player.z+Math.cos(ang)*rad;
       if(x<10||x>MAP-11||z<10||z>MAP-11)continue;
@@ -2039,7 +2127,7 @@ function spawnShardBrutes(n,speedMul,forceElite){
       var radii=[(ringMin+ringMax)/2,ringMax,ringMin,ringMax+4,ringMax+8];
       for(var ri=0;ri<radii.length&&!best;ri++)
         for(var ai=0;ai<24&&!best;ai++){
-          var sang=baseAng+ai*6.283/24;
+          var sang=baseAng+(next?(ai/23-0.5)*2.4:ai*6.283/24);
           var sx2=player.x+Math.sin(sang)*radii[ri];
           var sz2=player.z+Math.cos(sang)*radii[ri];
           if(sx2<10||sx2>MAP-11||sz2<10||sz2>MAP-11)continue;
@@ -2054,7 +2142,7 @@ function spawnShardBrutes(n,speedMul,forceElite){
         }
     }
     if(!best){ /* last resort: ring point clamped inside the world */
-      var fang=baseAng+i*6.283/count;
+      var fang=baseAng+arcOff(i);
       best={x:clamp(player.x+Math.sin(fang)*16,10,MAP-11),
         z:clamp(player.z+Math.cos(fang)*16,10,MAP-11)};
     }
@@ -2325,7 +2413,7 @@ function throwFireballs(e){
   var fan=kind==='fan';
   var sniper=kind==='sniper';
   var mortar=kind==='mortar';
-  var speed=(sniper?26:20)*(e.speedMul||1); /* projectile speed scales with mutation */
+  var speed=(sniper?26:20)*(e.speedMul||1)*escProjMul(); /* mutation + shard tier */
   /* aim at where the player is at throw time, never where they
      will be: no leading at any shard tier, strafing dodges */
   if(mortar){
@@ -2438,7 +2526,7 @@ function updateFireballs(dt){
           G.invulnT=0.3; /* window stops fan multi-melt, crit included */
           if(f.mortar)damagePlayer(8);
           else if(rollCrit()){
-            damagePlayer(18); /* crit: double the 9 base */
+            damagePlayer(18,false,true); /* crit: double the 9 base */
             G.hurt=0.85;G.blood=1;G.critFx=1;sfx('crit');
             showToast('CRIT -18');
             spawnParticles(f.x,f.y,f.z,15,22,7);
@@ -2774,6 +2862,7 @@ function update(dt){
     G.speedBoostT-=dt;
     G.dashFx=Math.max(G.dashFx,0.35); /* speed lines while boosted */
   }
+  if(G.slowT>0){G.slowT-=dt;if(G.slowT<=0){G.slowT=0;G.slowMul=1;}}
   G.recoil=Math.max(0,G.recoil-dt*7);
   if(G.reloadT>0){G.reloadT-=dt;
     if(G.reloadT<=0){
@@ -2794,7 +2883,8 @@ function update(dt){
   if(mag<0.05)G.stillT+=dt;else G.stillT=0;
   var groundH=heightAt(player.x,player.z);
   var speed=11;
-  if(G.speedBoostT>0)speed*=1.4; /* shard speed boost x1.4 */
+  if(G.speedBoostT>0)speed*=1.25; /* shard speed boost x1.25 */
+  if(G.slowT>0)speed*=G.slowMul; /* hit-slow, dash clears it */
   if(groundH<WATER+0.15)speed*=0.45;
   var fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   var rx=Math.cos(player.yaw),rz=Math.sin(player.yaw);
@@ -2847,6 +2937,7 @@ function update(dt){
     if(ddl<0.05){ddx=fx;ddz=fz;ddl=1;}
     player.dvx=ddx/ddl*30;player.dvz=ddz/ddl*30;
     player.dashT=0.22;player.dashCharges--;
+    G.slowT=0;G.slowMul=1; /* dash is the escape: clears hit-slow */
     if(player.dashCool<=0)player.dashCool=2.5;
     G.invulnT=Math.max(G.invulnT,0.25);
     G.recoil=Math.max(G.recoil,0.6); /* gun dip */
@@ -2866,6 +2957,7 @@ function update(dt){
       if(!tryMove(player.x+sx,player.z))tryMove(player.x,player.z+sz);
     }
     collideTreesPlayer(); /* solid trunks, slide around, every frame */
+    collideEnemiesPlayer(); /* solid bodies, dash slides around */
   }
   /* launch decays in air, faster once landed: brief momentum */
   var decay=player.grounded?Math.max(0,1-dt*6):Math.max(0,1-dt*1.6);
@@ -2889,7 +2981,7 @@ function update(dt){
   }else G.lavaAcc=0;
   /* health drifts back to 100 at 6 HP per second either way,
      1 HP ticks, no flash, no sound: overheal decays down to 100,
-     wounds regenerate up to 100 after 2s without taking damage
+     wounds regenerate up to 100 after 4s without taking damage
      (lava ticks count as damage, so no regen while burning) */
   G.sinceHurt+=dt;
   if(G.health>100){
@@ -2897,28 +2989,36 @@ function update(dt){
     while(G.overAcc>=1&&G.health>100){G.overAcc-=1;G.health--;}
     if(G.health<=100)G.overAcc=0;
     G.regenAcc=0;
-  }else if(G.health<100&&G.health>0&&G.sinceHurt>2){
-    /* only the part of the frame past the 2s delay regenerates */
-    G.regenAcc+=Math.min(dt,G.sinceHurt-2)*6;
+  }else if(G.health<100&&G.health>0&&G.sinceHurt>4){
+    /* only the part of the frame past the 4s delay regenerates */
+    G.regenAcc+=Math.min(dt,G.sinceHurt-4)*6;
     while(G.regenAcc>=1&&G.health<100){G.regenAcc-=1;G.health++;}
     if(G.health>=100)G.regenAcc=0;
     G.overAcc=0;
-  }else{G.overAcc=0;if(G.sinceHurt<=2)G.regenAcc=0;}
+  }else{G.overAcc=0;if(G.sinceHurt<=4)G.regenAcc=0;}
   if(firing)fire();
   /* crystals */
+  if(G.lockLeft>0&&aliveEnemies()===0)G.lockLeft=0; /* never soft-lock */
   crystals.forEach(function(c){
     if(c.taken)return;
     var dx=c.x-player.x,dz=c.z-player.z;
-    if(dx*dx+dz*dz<2.9){
+    var reach=shardInReach(c)&&G.lockLeft<=0;
+    if(reach&&!c.inReach&&dx*dx+dz*dz<196)sfx('shardTick',c.x,c.z);
+    c.inReach=reach;
+    if(dx*dx+dz*dz<2.9&&reach){
       c.taken=true;G.got++;G.shock=0;sfx('shard');
-      G.speedBoostT=10; /* 10s speed boost, refreshes, never stacks */
+      G.speedBoostT=5; /* 5s speed boost, refreshes, never stacks */
       sfx('dash');
       applyEscalation(); /* living brutes scale with the tier */
       G.health=Math.min(200,G.health+20); /* overheal cap 200 */
-      spawnParticles(c.x,c.y+1.2,c.z,1,14,4);
-      spawnParticles(c.x,c.y+1.2,c.z,14,8,3);
+      spawnParticles(c.x,shardCenterY(c),c.z,1,14,4);
+      spawnParticles(c.x,shardCenterY(c),c.z,14,8,3);
       /* every shard answers: shard n spawns n+1 brutes, 7th too,
          then the win screen shows over the fresh horde */
+      /* activation lock: shards sleep until you kill part of the
+         wave. Shard n collected locks for ceil((n+1)/2) player
+         kills: 1 early, 5 late. First shard always active. */
+      if(G.got<10){G.lockLeft=G.lockTotal=Math.ceil((G.got+1)/2);}
       spawnShardBrutes(G.got);
       if(rng()<0.5)spawnWeaponPickup(); /* shard weapon chance */
       if(G.got>=10){
@@ -2928,7 +3028,8 @@ function update(dt){
         player.dashCharges=Math.min(2,player.dashCharges+1);
         syncDashBtn();
         showToast('DOUBLE DASH UNLOCKED');
-      }else showToast('THE VALLEY ANSWERS - '+(G.got+1)+' BRUTES');
+      }else showToast('KILL '+G.lockLeft+
+        (G.lockLeft>1?' BRUTES':' BRUTE')+' TO WAKE THE SHARD');
     }
   });
   updateHealth(dt);
@@ -2936,6 +3037,7 @@ function update(dt){
   updateRespawns(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
   collideTreesPlayer(); /* knockback cannot shove you through a trunk */
+  collideEnemiesPlayer(); /* brutes shoving in cannot overlap you */
   updateParticles(dt);
 }
 /* health lives on enemies: brute orbs +6, valley vials +25,
@@ -3050,6 +3152,8 @@ function drawSprite(spr,sx,syTop,dw,dh,dist,flashCol,fadeStart){
       if(flashCol>=0)col=flashCol;
       else if(flashCol===-2)col=DARK[col]; /* slow mutant: darker */
       else if(flashCol===-3&&col===8)col=14; /* fast mutant: hot eyes */
+      else if(flashCol===-4)col=BRIGHT[col]; /* shard in grab range */
+      else if(flashCol===-5)col=DARK[col]; /* dormant shard, locked */
       else if(fogAmt&&BAYER[bRow+(px&3)]<fogAmt)col=13;
       else if(darkAmt&&BAYER[bRow+(px&3)]<darkAmt)col=DARK[col];
       buf32[idx]=PAL32[col];
@@ -3188,9 +3292,17 @@ function render(){
   for(i=0;i<crystals.length;i++){
     var c=crystals[i];
     if(c.taken)continue;
-    var bob=Math.sin(G.time*2.4+i*1.3)*0.22;
-    var pulse=1+Math.sin(G.time*4+i)*0.08;
-    pushBB(c.x,c.z,c.y+0.35+bob,1.5*pulse,1.9*pulse,1,0,i,0);
+    var bob=shardBob(c);
+    var dormant=G.lockLeft>0;
+    var reach=!dormant&&shardInReach(c);
+    var pulse=(reach?1.12:1)+Math.sin(G.time*(reach?8:4)+i)*
+      (reach?0.1:0.08);
+    /* ground glow under the shard, tightens as it sinks: the
+       timing tell. Bright sprite + fast pulse in grab range. */
+    var glowS=1.9-(bob+SHARD_AMP)*0.45;
+    pushBB(c.x,c.z,c.y+0.12,glowS,glowS*0.42,10,6,600+i,0);
+    pushBB(c.x,c.z,c.y+SHARD_BASE+bob,1.5*pulse,SHARD_H*pulse,1,
+      dormant?7:(reach?5:0),i,0);
   }
   for(i=0;i<enemies.length;i++){
     var e=enemies[i];
@@ -3311,14 +3423,14 @@ function render(){
     else if(bbType[j]===9)spr=MORTAR_SPR;
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
       bbFlash[j]===2?14:(bbFlash[j]===1?15:(bbFlash[j]===6?1:
-      (bbFlash[j]===3?-2:(bbFlash[j]===4?-3:-1)))),
+      (bbFlash[j]===3?-2:(bbFlash[j]===4?-3:(bbFlash[j]===5?-4:(bbFlash[j]===7?-5:-1)))))),
       (bbType[j]===1||bbType[j]>=5)?115:100);
     if(bbType[j]===1&&fwd<70){
       /* blood shard glow sparkle */
       var gy=Math.round(baseScreenY-dh-3*FOCAL/210-Math.sin(G.time*5+bbId[j])*2);
       var gx=Math.round(sx);
       if(gx>=0&&gx<W&&gy>=0&&gy<H&&fwd<depthBuf[gy*W+gx])
-        buf32[gy*W+gx]=PAL32[1];
+        buf32[gy*W+gx]=PAL32[bbFlash[j]===5?15:1];
     }
   }
   /* particles */
@@ -3492,14 +3604,15 @@ function computeLayouts(){
     'SPACE JUMP X2 - SHIFT DASH',
     'R RELOAD - M MUTE - 1-7 GUNS',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
-    'REGEN - DASH X2 AT 6 - ARROWS GUIDE'];
+    'SHARDS FLOAT - HITS SLOW YOU'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
       'SHIFT DASH - R RELOAD','1-7 GUNS - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
-      'REGEN - DOUBLE DASH AT 6','ARROWS: SHARD + PICKUP','N NEW VALLEY'];
+      'REGEN - DOUBLE DASH AT 6','SHARDS FLOAT: GRAB LOW OR JUMP',
+      'HITS SLOW YOU - DASH CLEARS','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
-      'REGEN AFTER 2S - DOUBLE DASH SHARD 6'];
+      'REGEN AFTER 4S - DOUBLE DASH SHARD 6'];
   var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
   var gap=H>260?10:((short||med)?4:6);
   var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
@@ -3559,13 +3672,14 @@ function shardArrowInfo(){
   var rel=Math.atan2(Math.sin(targetYaw-player.yaw),
     Math.cos(targetYaw-player.yaw));
   var dir8=((Math.round(rel/(Math.PI/4))%8)+8)%8;
-  return {dist:n.dist,rel:rel,dir8:dir8,x:n.c.x,z:n.c.z};
+  return {dist:n.dist,rel:rel,dir8:dir8,x:n.c.x,z:n.c.z,lockLeft:G.lockLeft};
 }
 function drawShardArrow(L){
   if(G.mode!=='playing')return;
   var info=shardArrowInfo();
   if(!info)return;
-  var distTxt=Math.round(info.dist)+'M';
+  var distTxt=Math.round(info.dist)+'M'+
+    (info.lockLeft>0?' KILL '+info.lockLeft:'');
   var boxW=38+textW(distTxt,1)+8;
   var bx=Math.round(W/2-boxW/2),by=L.arrowY;
   rect(bx,by,boxW,15,0);
@@ -3846,7 +3960,14 @@ function drawViewmodelAndHud(){
     drawText(L.dashX,L.dashY+8,'SPEED',1,15);
     rect(L.dashX+24,L.dashY+9,32,4,9);
     rect(L.dashX+24,L.dashY+9,
-      Math.round(32*clamp(G.speedBoostT/10,0,1)),4,15);
+      Math.round(32*clamp(G.speedBoostT/5,0,1)),4,15);
+  }
+  if(G.slowT>0){
+    var slowY=L.dashY+(G.speedBoostT>0?16:8);
+    drawText(L.dashX,slowY,'SLOWED',1,1);
+    rect(L.dashX+26,slowY+1,30,4,9);
+    rect(L.dashX+26,slowY+1,
+      Math.round(30*clamp(G.slowT/Math.max(0.01,G.slowMax),0,1)),4,1);
   }
   if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
   drawShardArrow(L);
@@ -4503,11 +4624,15 @@ window.CrystalVale={
   spawn:SPAWN,crystalSpots:CRYSTAL_SPOTS,enemySpots:ENEMY_SPOTS,
   healthSpots:HEALTH_SPOTS,buildWorld:buildWorld,newValley:newValley,
   parseSeedParam:parseSeedParam,shardArrow:shardArrowInfo,
+  shardBob:shardBob,shardCenterY:shardCenterY,shardInReach:shardInReach,
+  shardTiming:{period:SHARD_PERIOD,amp:SHARD_AMP,base:SHARD_BASE,
+    h:SHARD_H,reach:SHARD_REACH},
   pickupArrow:pickupArrowInfo,
   seed:function(){return WORLD_SEED;},
   fireballs:fireballs,spawnFireball:spawnFireball,throwFireballs:throwFireballs,findPath:findPath,buildPathGrid:buildPathGrid,
   alertBrutes:alertBrutes,attackTokenCount:attackTokenCount,
   treeRadius:treeRadius,spawnShardBrutes:spawnShardBrutes,
+  enemyBody:enemyBody,collideEnemiesPlayer:collideEnemiesPlayer,
   start:startGame,update:update,render:render,fire:fire,
   damagePlayer:damagePlayer,particles:particles,
   pendingRespawns:pendingRespawns,rollRespawn:rollRespawn,
@@ -4517,7 +4642,8 @@ window.CrystalVale={
   spawnMiniBrute:spawnMiniBrute,spawnMiniAt:spawnMiniAt,
   lightningKillMini:lightningKillMini,
   escalation:function(){return {tier:G.got,hpBonus:escHpBonus(),
-    speedMul:escSpeedMul(),coolMul:escCoolMul()};},
+    speedMul:escSpeedMul(),coolMul:escCoolMul(),
+    projMul:escProjMul()};},
   applyEscalation:applyEscalation,aliveElites:aliveElites,
   aliveEnemies:aliveEnemies,dashMax:dashMax,
   weapons:WEAPONS,weaponWeights:WEAPON_WEIGHTS,

@@ -36,15 +36,28 @@ Open `index.html`, or play the GitHub Pages build.
   you slide around them, brutes do too, and they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
-- Collect all 10 blood shards. Every shard escalates twice over.
-  Collecting shard number n spawns n+1 fresh brutes in a ring
-  around you, so the 1st shard spawns 2, the 6th spawns 7 and the
-  10th spawns 11 (65 spawned across a run, 75 with the home 10).
-  The ring tightens from 14-24m early to 10-18m by shard 6. They
+- Collect all 10 blood shards. Shards float up and down on a 2.4
+  second cycle, each out of phase with the others: grab one when it
+  sinks into reach (it glows bright and shimmers), or jump to snatch
+  it at the top of its arc. Taking a hit slows you 40% for 0.8
+  seconds (a crit slows you 55% for 1.1 seconds); dashing clears
+  the slow, so dash is the escape. Lava does not slow you further.
+  Every shard escalates twice over.
+  Collecting shard number n spawns n+1 fresh brutes in an arc
+  between you and the next shard, so the 1st shard spawns 2, the
+  6th spawns 7 and the 10th spawns 11 (65 spawned across a run,
+  75 with the home 10). The arc tightens from 14-24m early to
+  10-18m by shard 6. The remaining shards then sleep, dim, until
+  you kill part of the wave: 1 kill after shard 1, rising to 5
+  late. The arrow shows KILL n while they sleep. Only your kills
+  count, infighting does not, and if nothing is left alive they
+  wake on their own. Brutes are solid: you cannot run through
+  one, dashing slides you around the body, and a jump clears a
+  mini-brute but not a full brute. They
   materialise glowing for half a second, then hunt you. Each shard
   also scales every brute: HP 3 rising to 6 by shard 6, speed +4%
   per shard capped at +25%, throw cooldown -5% per shard capped
-  at -30%. Brutes always aim at where you are when they throw,
+  at -30%, fireball speed +4% per shard capped at +35%. Brutes always aim at where you are when they throw,
   never where you will be, so keep strafing. From shard 2,
   about 1 in 4 spawned brutes is an elite: shield brutes block
   frontal shots (the shield turns at 1.6 rad/s and lags, drops
@@ -53,7 +66,7 @@ Open `index.html`, or play the GitHub Pages build.
   on death, and mortar brutes lob arcing fireballs over tree cover
   onto a marked landing spot (splash 8, move off the marker). Shard brutes have a 25% chance of respawning about
   20 seconds after you kill them, and the roll repeats each death.
-  Collecting a shard also gives a 10 second speed boost (x1.4 run
+  Collecting a shard also gives a 5 second speed boost (x1.25 run
   speed, SPEED bar in the HUD, refreshes on the next shard, never
   stacks).
   A respawned brute rolls speed fresh from stock: 50% chance 25%
@@ -78,7 +91,7 @@ Open `index.html`, or play the GitHub Pages build.
   +20 HP. Healing can overheal past 100, up to 200. Health drifts
   back to 100 at 6 HP per second either way: overheal trickles
   down to 100, and wounds regenerate up to 100 once you have gone
-  2 seconds without taking damage (lava ticks reset that delay).
+  4 seconds without taking damage (lava ticks reset that delay).
   Only a full 200 leaves pickups in place. The FOES counter beside
   KILLS in the HUD shows every living enemy, brutes, elites and
   minis, materialising spawns included.

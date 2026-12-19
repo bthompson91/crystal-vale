@@ -217,14 +217,20 @@ Open `index.html`, or play the GitHub Pages build.
   cull, so items do not flicker or pop in and out of view.
 - Animated lava, floating embers, and a WebAudio soundtrack made of
   real sampled stems rendered offline (GeneralUser GS sampled
-  distortion guitar, pick bass, power drum kit, strings, choir,
-  harp and tubular bells, amp and room processing baked in;
-  drums pitched down, parallel compressed, big room, layered
-  with supplied kick, metal snare and open hat samples;
+  distortion guitar, pick bass, strings, choir,
+  concert choir, tubular bells and synthesized gongs prominent
+  in quiet sections, no harps, amp and room processing baked in;
+  drums are supplied kick, metal snare, open hat, monster snare
+  and metal hit samples only, no MIDI kit or MIDI hats anywhere,
+  parallel compressed with big room, kick on chug accents;
   supplied tom loop conformed from 72 BPM plays only in quiet
-  sections, supplied grinder loop conformed from about 130 BPM
-  comes in only in heavy sections),
-  embedded in the file as 4-bar loops crossfaded by intensity.
+  sections, supplied grinder loop conformed from its true
+  129.76 BPM, bar-sliced to the grid, comes in only in heavy
+  sections; all stems start at one scheduled time so they
+  stay sample-aligned),
+  embedded in the file as loops crossfaded by intensity, riff
+  stem 8 bars alternating pick bass and slap bass sections,
+  both distorted, melody with light distortion and slow phaser.
   Layered sound effects stay procedural. Original composition. The score adapts: quiet running gets a sparse
   drop A drone, heartbeat kick, distant metal and quiet delay plucks;
   combat is a distorted guitar/bass chug riff in drop A, rhythm

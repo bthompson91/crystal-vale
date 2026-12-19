@@ -3366,13 +3366,21 @@ function bootFresh(storageData, glMode, search) {
     const riffBuf = Buffer.from(
       block.match(/riff:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
     ok(createHash('sha256').update(riffBuf).digest('hex')
-         .startsWith('624db2bfd1836363'),
-       'riff stem is the octave-down rhythm guitar render');
+         .startsWith('0b0088ef55ca2155'),
+       'riff stem 8-bar pick then slap bass sections, distorted');
     const drumBuf = Buffer.from(
       block.match(/drums:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
     ok(createHash('sha256').update(drumBuf).digest('hex')
-         .startsWith('a568454cd1efd285'),
-       'drum stem is the BIG render with supplied kick sample');
+         .startsWith('db587d19b423357c'),
+       'drum stem is supplied samples only, no MIDI kit hats');
+    const grinderBuf = Buffer.from(
+      block.match(/grinder:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
+    ok(createHash('sha256').update(grinderBuf).digest('hex')
+         .startsWith('f1a525cf4c0f3519'),
+       'grinder stem conformed from true 129.76 BPM, bar-sliced');
+    ok(html.includes('start all at one scheduled') &&
+       html.includes('src.start(when,0.026)'),
+       'all stems start at one scheduled time, kick mirrors chugs');
     const st = CV.audio.state();
     ok(Math.abs(st.stemLoop - 16 * 60 / 118) < 0.001 &&
        st.stemNames.join() === 'quiet,drums,riff,melody,toms,grinder',

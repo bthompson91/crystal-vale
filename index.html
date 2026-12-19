@@ -914,8 +914,8 @@ function showToast(s){G.toast=s;G.toastT=2.6;}
    in delay, all quiet. Combat: drop A (root 55Hz) distorted
    guitar/bass chug riff, open-string hits grouped 1-2-1-3-1-1
    across the bar with rests between groups, kick locked to group
-   accents only, snare alone on beats 2 and 4 (no riff, kick or
-   hat on those steps), sparse hats elsewhere, a turnaround every
+   accents only, snare on beats 2 and 4 (riff/kick rest there),
+   open hat on every quarter beat 1-2-3-4, a turnaround every
    fourth bar, and a melodic loop that enters/leaves every 8 bars.
    Intensity follows alert
    brutes, fireballs, recent damage and low health, smoothed and
@@ -923,7 +923,7 @@ function showToast(s){G.toast=s;G.toastT=2.6;}
 var AC=null;
 var AU={ready:false,manual:false,voices:[],nodes:0,peak:0,notes:[],
   intensity:0.08,target:0.08,layerI:0.08,heat:0,duck:1,step:0,bar:0,
-  nextT:0,timer:null,lastSfx:{},sfxCount:{},bpm:118,root:55,
+  nextT:0,timer:null,lastSfx:{},sfxCount:{},bpm:118,root:55,combatBars:0,
   master:null,musicBus:null,sfxBus:null,riffBus:null,delaySend:null,
   noiseBuf:null,stepSide:1};
 function musicOn(){return typeof SET==='undefined'||SET.music!==false;}
@@ -951,9 +951,9 @@ function regVoice(end,prio){
 }
 function makeDistortion(){
   var ws=AC.createWaveShaper(),curve=new Float32Array(256);
-  AU.drive=80; /* heavy guitar/bass drive, not a polite fuzz */
+  AU.drive=240; /* heavy guitar/bass drive, not a polite fuzz */
   for(var i=0;i<256;i++){var x=i/128-1;
-    curve[i]=(3+AU.drive)*x/(3+AU.drive*Math.abs(x));}
+    curve[i]=Math.tanh((1+AU.drive/28)*x)*0.92;}
   ws.curve=curve;return ws;
 }
 function initAudioWith(ctx,manual){
@@ -971,10 +971,16 @@ function initAudioWith(ctx,manual){
     AU.sfxBus=AC.createGain();AU.sfxBus.gain.value=0.9;
     AU.sfxBus.connect(AU.master);
     var lp=AC.createBiquadFilter();lp.type='lowpass';
-    lp.frequency.value=2600;lp.Q.value=1.2; /* pick-attack brightness */
+    lp.frequency.value=3200;lp.Q.value=0.8; /* cabinet top, pick bite */
     var ws=makeDistortion();
-    AU.riffBus=AC.createGain();AU.riffBus.gain.value=1.2;
+    AU.riffBus=AC.createGain();AU.riffBus.gain.value=1.45;
     AU.riffBus.connect(ws);ws.connect(lp);lp.connect(AU.musicBus);
+    /* parallel saturation blend: crushed copy under the main riff */
+    var ws2=makeDistortion(),lp2=AC.createBiquadFilter();
+    lp2.type='lowpass';lp2.frequency.value=1700;lp2.Q.value=0.7;
+    var par=AC.createGain();par.gain.value=0.55;
+    AU.riffBus.connect(ws2);ws2.connect(lp2);lp2.connect(par);
+    par.connect(AU.musicBus);
     var delay=AC.createDelay(1);delay.delayTime.value=0.381 /* dotted eighth at 118 */;
     var fb=AC.createGain();fb.gain.value=0.42;
     var wet=AC.createGain();wet.gain.value=0.5;
@@ -1264,30 +1270,55 @@ function noteLog(kind,step,when,extra){
   if(AU.notes.length>512)AU.notes.splice(0,AU.notes.length-512);
 }
 function kick(when,vol){
-  tone({f0:150,f1:42,dur:0.22,type:'sine',vol:vol,bus:'music',
-    when:when,prio:2});
-  noiseHit({dur:0.04,vol:vol*0.35,f0:3500,f1:1500,filter:'highpass',
-    bus:'music',when:when,prio:1});
-  noteLog('kick',AU.step,when);
+  var vel=0.94+((AU.bar*16+AU.step)%4)*0.04;vol*=vel;
+  tone({f0:165,f1:40,dur:0.28,type:'sine',attack:0.001,vol:vol*1.3,
+    bus:'music',when:when,prio:2}); /* pitch-drop body */
+  tone({f0:320,f1:120,dur:0.05,type:'triangle',attack:0.001,
+    vol:vol*0.4,bus:'music',when:when,prio:2}); /* beater knock */
+  noiseHit({dur:0.025,vol:vol*0.3,f0:4200,f1:2200,filter:'bandpass',
+    q:1.2,bus:'music',when:when,prio:1}); /* click */
+  noiseHit({dur:0.22,vol:vol*0.1,f0:500,f1:180,filter:'lowpass',
+    bus:'music',when:when,prio:0,delay:true}); /* room tail */
+  noteLog('kick',AU.step,when,{vol:vol});
 }
 function snare(when,vol){
-  noiseHit({dur:0.16,vol:vol,f0:1900,f1:900,filter:'bandpass',
-    bus:'music',when:when,prio:2});
-  tone({f0:190,f1:120,dur:0.09,type:'triangle',vol:vol*0.5,
-    bus:'music',when:when});
-  noteLog('snare',AU.step,when);
+  var vel=0.94+((AU.bar*16+AU.step)%4)*0.04;vol*=vel;
+  noiseHit({dur:0.05,vol:vol*1.1,f0:5200,f1:3000,filter:'highpass',
+    bus:'music',when:when,prio:2}); /* snap */
+  noiseHit({dur:0.19,vol:vol*0.75,f0:1900,f1:1100,filter:'bandpass',
+    q:0.8,bus:'music',when:when,prio:2}); /* wires */
+  tone({f0:196,f1:118,dur:0.11,type:'triangle',attack:0.001,
+    vol:vol*0.65,bus:'music',when:when,prio:2}); /* shell body */
+  tone({f0:330,f1:210,dur:0.06,type:'sine',attack:0.001,
+    vol:vol*0.3,bus:'music',when:when,prio:1});
+  noiseHit({dur:0.26,vol:vol*0.12,f0:900,f1:400,filter:'lowpass',
+    bus:'music',when:when,prio:0,delay:true}); /* room */
+  noteLog('snare',AU.step,when,{vol:vol});
 }
-function hat(when,vol,open){
-  noiseHit({dur:open?0.14:0.045,vol:vol,f0:7500,f1:6000,
-    filter:'highpass',bus:'music',when:when,prio:0});
-  noteLog('hat',AU.step,when);
+function hat(when,vol){
+  /* open hat: metallic partials + sizzle noise, long decay */
+  [6120,8450,10900].forEach(function(f,i){
+    tone({f0:f,f1:f*0.99,dur:0.42,type:'square',attack:0.001,
+      vol:vol*(0.24-i*0.05),bus:'music',when:when,prio:0,
+      filter:'highpass',ff:5800});
+  });
+  noiseHit({dur:0.46,vol:vol,f0:8600,f1:6800,filter:'highpass',
+    bus:'music',when:when,prio:0});
+  noiseHit({dur:0.18,vol:vol*0.55,f0:6200,f1:5200,filter:'bandpass',
+    q:1.1,bus:'music',when:when,prio:0});
+  noteLog('hat',AU.step,when,{vol:vol,open:true});
 }
-function tom(when,vol,freq){ /* turnaround fill only, never on 2/4 */
-  tone({f0:freq,f1:freq*0.55,dur:0.24,type:'sine',vol:vol,
-    bus:'music',when:when,prio:2});
-  noiseHit({dur:0.05,vol:vol*0.3,f0:1800,f1:900,filter:'bandpass',
-    bus:'music',when:when,prio:1});
-  noteLog('tom',AU.step,when,{freq:freq});
+function tom(when,vol,freq){
+  var vel=0.94+((AU.bar*16+AU.step)%4)*0.04;vol*=vel;
+  tone({f0:freq*1.35,f1:freq*0.62,dur:0.34,type:'sine',attack:0.001,
+    vol:vol*1.15,bus:'music',when:when,prio:2}); /* membrane */
+  tone({f0:freq*2.1,f1:freq*1.2,dur:0.14,type:'triangle',attack:0.001,
+    vol:vol*0.35,bus:'music',when:when,prio:1}); /* overtone */
+  noiseHit({dur:0.04,vol:vol*0.3,f0:2600,f1:1400,filter:'bandpass',
+    q:1.3,bus:'music',when:when,prio:1}); /* stick */
+  noiseHit({dur:0.24,vol:vol*0.1,f0:600,f1:260,filter:'lowpass',
+    bus:'music',when:when,prio:0,delay:true});
+  noteLog('tom',AU.step,when,{freq:freq,vol:vol});
 }
 /* Melodic loop: sustained dark minor motif over the riff, toggled
    in/out every 8 bars of combat (bars 8-15, 24-31, ... on).
@@ -1299,7 +1330,7 @@ function melodyNote(semi,when,vol){
   [-7,6].forEach(function(det){
     tone({f0:f,f1:f*0.998,dur:0.46,type:'sawtooth',attack:0.02,
       vol:vol,bus:'music',when:when,detune:det,prio:1,delay:true,
-      filter:'lowpass',ff:1500,q:1.1});
+      filter:'lowpass',ff:2700,q:1.1});
   });
   tone({f0:f*2,f1:f*2,dur:0.3,type:'sine',attack:0.015,
     vol:vol*0.35,bus:'music',when:when,prio:1,delay:true});
@@ -1309,19 +1340,34 @@ function melodyNote(semi,when,vol){
    unison root (bass) through the shared heavy distortion bus.
    Palm-muted short envelope; group accents ring longer. */
 function riffNote(semi,when,vol,accent){
-  var f=AU.root*Math.pow(2,semi/12),dur=accent?0.34:0.095;
-  [-11,0,8].forEach(function(det){
-    tone({f0:f,f1:f*0.99,dur:dur,type:'sawtooth',attack:0.002,
-      vol:vol*(det?0.5:0.85),bus:'riff',when:when,detune:det,prio:2});
+  var f=AU.root*Math.pow(2,semi/12),dur=accent?0.2:0.07;
+  /* per-hit velocity variation, deterministic by bar/step */
+  var vel=0.92+((AU.bar*16+AU.step)%5)*0.04;vol*=vel;
+  /* double-tracked guitar: two detuned saw voices panned apart,
+     tight palm-mute envelope, silence between hits */
+  [[-9,-0.35],[9,0.35],[0,0]].forEach(function(v){
+    tone({f0:f,f1:f*0.985,dur:dur,type:'sawtooth',attack:0.001,
+      vol:vol*(v[0]?0.62:0.8),bus:'riff',when:when,detune:v[0],
+      pan:v[1],prio:2});
   });
-  tone({f0:f/2,f1:f/2,dur:dur,type:'square',attack:0.002,
-    vol:vol*0.9,bus:'riff',when:when,prio:2}); /* bass sub octave */
-  tone({f0:f,f1:f,dur:dur,type:'square',attack:0.002,
-    vol:vol*0.45,bus:'riff',when:when,prio:2}); /* bass unison */
-  noiseHit({dur:0.03,vol:vol*0.5,f0:3200,f1:1800,filter:'highpass',
-    bus:'riff',when:when,prio:1}); /* pick attack */
-  noteLog('riff',AU.step,when,{semi:semi,freq:f,vol:vol,
-    accent:!!accent});
+  /* low-mid body 200-400Hz so it reads as cab, not synth buzz */
+  tone({f0:f*4,f1:f*3.94,dur:dur,type:'sawtooth',attack:0.001,
+    vol:vol*0.5,bus:'riff',when:when,prio:2,
+    filter:'bandpass',ff:300,q:1.1});
+  tone({f0:f*6,f1:f*5.9,dur:dur*0.8,type:'square',attack:0.001,
+    vol:vol*0.22,bus:'riff',when:when,prio:1,
+    filter:'bandpass',ff:380,q:1.4});
+  tone({f0:f/2,f1:f/2,dur:dur,type:'square',attack:0.001,
+    vol:vol*1.15,bus:'riff',when:when,prio:2}); /* bass sub octave */
+  tone({f0:f,f1:f*0.99,dur:dur,type:'square',attack:0.001,
+    vol:vol*0.6,bus:'riff',when:when,prio:2}); /* bass unison */
+  /* pick attack: bright scrape plus string thump */
+  noiseHit({dur:0.018,vol:vol*0.85,f0:3400,f1:2000,filter:'bandpass',
+    q:1.6,bus:'riff',when:when,prio:1});
+  tone({f0:f*2,f1:f*1.6,dur:0.045,type:'triangle',attack:0.001,
+    vol:vol*0.55,bus:'riff',when:when,prio:1});
+  noteLog('riff',AU.step,when,{semi:semi,freq:f,vol:vol,dur:dur,
+    vel:vel,accent:!!accent});
 }
 /* Core combat riff: open-string chugs grouped 1-2-1-3-1-1,
    "0   00   0    000    0    0", rests between groups, syncopated
@@ -1355,7 +1401,9 @@ function riffHit(bar,step){
   return null;
 }
 function scheduleStep(step,when){
-  if(step%16===0)AU.layerI=AU.intensity; /* bar-quantised layers */
+  if(step%16===0){AU.layerI=AU.intensity; /* bar-quantised layers */
+    if(clamp((AU.layerI-0.34)/0.3,0,1)>0)AU.combatBars++;
+    else AU.combatBars=0;}
   var I=AU.layerI,s=step%16,bar=AU.bar;
   var drum=clamp((I-0.24)/0.3,0,1),riff=clamp((I-0.34)/0.3,0,1);
   var peak=clamp((I-0.82)/0.18,0,1);
@@ -1396,8 +1444,8 @@ function scheduleStep(step,when){
     /* snare alone on beats 2 and 4: riff groups, kick and hats
        all rest on steps 4 and 12 */
     if(s===4||s===12)snare(when,0.27*drum+0.05);
-    if(s===6||s===14)hat(when,0.04*drum+0.008,s===14);
-    if(peak>0&&(s===3||s===11))hat(when,0.03*peak,false);
+    /* open hat on every quarter beat 1-2-3-4, nothing else */
+    if(s%4===0)hat(when,0.085*drum+0.02);
     /* fourth-bar turnaround: tom fill in the rests, into the
        next phrase; never on 2/4, kick stays on chug accents */
     if(bar%4===3&&s===13)tom(when,0.3*drum+0.06,150);
@@ -1406,12 +1454,16 @@ function scheduleStep(step,when){
   /* melodic loop: combat only, toggles every 8 bars (on for
      bars 8-15, 24-31, ...), crossfaded at the block edges.
      Quiet layer keeps its plucks instead. */
-  if(riff>0&&Math.floor(bar/8)%2===1&&MELODY[s]!==undefined){
-    var fade=bar%8===0?0.45:(bar%8===7?0.65:1);
-    melodyNote(MELODY[s],when,0.055*riff*fade+0.012*fade);
+  /* melody enters after 4 bars of combat, then toggles every 8:
+     combat bars 5-12 on, 13-20 off, 21-28 on... Level sits
+     clearly above the riff so it is actually heard. */
+  if(riff>0&&AU.combatBars>4&&
+     Math.floor((AU.combatBars-5)/8)%2===0&&MELODY[s]!==undefined){
+    var cb=AU.combatBars-5,fade=cb%8===0?0.6:(cb%8===7?0.75:1);
+    melodyNote(MELODY[s],when,(0.1*riff+0.03)*fade);
   }
   if(hit){
-    riffNote(hit.semi,when,(hit.accent?0.24:0.19)*riff+0.04,
+    riffNote(hit.semi,when,(hit.accent?0.3:0.24)*riff+0.05,
       hit.accent);
     if(peak>0&&hit.group===3&&hit.accent){
       [6,13].forEach(function(n){

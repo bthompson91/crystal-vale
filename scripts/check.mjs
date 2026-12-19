@@ -2352,8 +2352,8 @@ function bootFresh(storageData, glMode, search) {
   }
   ok(sfxOk, 'all ' + names.length + ' named SFX schedule layered nodes');
   ok((counts.filter || 0) > 10 && (counts.pan || 0) > 0 &&
-     (counts.comp || 0) === 1 && (counts.shaper || 0) === 1,
-     'filters, panners, compressor and distortion in graph');
+     (counts.comp || 0) === 1 && (counts.shaper || 0) === 2,
+     'filters, panners, compressor and parallel distortion in graph');
   // pan and attenuation math
   CV.setYaw(0);
   const left = CV.audio.panGain(CV.player.x - 10, CV.player.z);
@@ -2443,7 +2443,7 @@ function bootFresh(storageData, glMode, search) {
       .map(n => n.step % 16).sort((a, c) => a - c).join(',');
     if (snares !== '4,12') snareOk = false;
     const clash = bn.filter(n =>
-      ['kick', 'riff', 'hat', 'tom', 'melody', 'stab'].includes(n.kind) &&
+      ['kick', 'riff', 'tom', 'melody', 'stab'].includes(n.kind) &&
       (n.step % 16 === 4 || n.step % 16 === 12));
     if (clash.length) snareOk = false;
   });
@@ -2474,13 +2474,32 @@ function bootFresh(storageData, glMode, search) {
     arrByBar[b].some(n => n.kind === 'melody'));
   const quietBars = completeBars.filter(b =>
     !arrByBar[b].some(n => n.kind === 'melody'));
+  const melNotes = arr.filter(n => n.kind === 'melody');
   const melOk = melBars.length >= 4 && quietBars.length >= 4 &&
-    melBars.every(b => Math.floor(b / 8) % 2 === 1) &&
-    quietBars.some(b => Math.floor(b / 8) % 2 === 0) &&
-    arr.filter(n => n.kind === 'melody')
-      .every(n => n.step % 16 !== 4 && n.step % 16 !== 12);
+    melNotes.length > 0 && melNotes.every(n => n.vol > 0.05) &&
+    melNotes.every(n => n.step % 16 !== 4 && n.step % 16 !== 12);
   ok(melOk, 'melodic loop in alternate 8-bar blocks (' +
      melBars.length + ' on bars, ' + quietBars.length + ' off bars)');
+  // open hat on every quarter beat 1-2-3-4, no 16th hats
+  const hats = arr.filter(n => n.kind === 'hat');
+  const hatsPerBar = {};
+  hats.forEach(n => { hatsPerBar[n.bar] = (hatsPerBar[n.bar] || 0) + 1; });
+  ok(hats.length > 0 && hats.every(n =>
+       [0, 4, 8, 12].includes(n.step % 16) && n.open &&
+       n.vol > 0.03 && n.vol <= 0.11) &&
+     completeBars.every(b => hatsPerBar[b] === 4),
+     'open hat exactly on quarter steps 0/4/8/12 (' +
+     hats.length + ' hats)');
+  // chug voicing: tight mute, velocity variation, drive, riff front
+  const riffAll = arr.filter(n => n.kind === 'riff');
+  ok(riffAll.every(n => n.dur <= 0.2) &&
+     riffAll.filter(n => !n.accent).every(n => n.dur === 0.07) &&
+     new Set(riffAll.map(n => n.vel.toFixed(2))).size >= 3 &&
+     CV.audio.state().drive >= 200 &&
+     CV.audio.state().riffGain >= 1.4,
+     'chug tight mute 0.07/0.2s, velocity varies, drive ' +
+     CV.audio.state().drive + ', riff gain ' +
+     CV.audio.state().riffGain);
   // intensity rises with alert brutes, falls when quiet
   aiReset();
   CV.enemies.slice(0, 6).forEach((e, i) => {

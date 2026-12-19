@@ -174,9 +174,10 @@ Open `index.html`, or play the GitHub Pages build.
   drop A drone, heartbeat kick, distant metal and quiet delay plucks;
   combat is a distorted guitar/bass chug riff in drop A (55 Hz root),
   open-string hits grouped 1-2-1-3-1-1 with rests between groups,
-  palm-muted with chromatic accents at 118 BPM. Kick hits exactly
+  palm-muted double-tracked with chromatic accents at 118 BPM,
+open hi-hat on every quarter beat, hella distorted parallel blend. Kick hits exactly
   on chug group accents, snare sits alone on beats 2 and 4 with no
-  riff, kick or hat on those steps, every fourth bar turns around
+  riff or kick on those steps, every fourth bar turns around
   with a chromatic walk and tom fill, and a sustained melodic loop
   enters and leaves every 8 bars. Plucks and metal leave
   once combat starts. Intensity follows alert brutes, fireballs

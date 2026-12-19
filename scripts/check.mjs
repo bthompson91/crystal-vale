@@ -1804,13 +1804,14 @@ function bootFresh(storageData, glMode, search) {
   aiReset();
   {
     const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 9);
-    e.elite = 'shield'; e.hp = 5;
-    e.yaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    e.elite = 'shield'; e.hp = 5; e.shieldHp = 6; e.shieldBroken = false;
+    e.shieldYaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    e.state = 'chase'; e.throwCool = 999;
     CV.setYaw(0);
-    CV.update(0.2); CV.fire();
+    CV.G.fireT = 0; CV.fire();
     ok(e.hp === 5 && e.alive, 'shield blocks frontal shot');
-    e.yaw += Math.PI; /* back turned */
-    CV.update(0.2); CV.fire();
+    e.shieldYaw += Math.PI; /* shield facing away */
+    CV.G.fireT = 0; CV.fire();
     ok(e.hp === 4, 'rear shot damages shield brute');
     e.elite = '';
   }
@@ -1887,6 +1888,241 @@ function bootFresh(storageData, glMode, search) {
 }
 
 
+
+// 2g2. weapons: arsenal, shared ammo, auto-switch, shield redesign
+{
+  CV.setLightningRoll(() => 0.9);
+  CV.setCritRoll(() => 0.9);
+  // rarity weights: shotgun 34, super 20, chaingun 20, rocket 12,
+  // plasma 9, soul cannon 5
+  const bounds = [[0,1],[0.339,1],[0.34,2],[0.54,3],[0.74,4],
+    [0.86,5],[0.95,6],[0.999,6]];
+  let weightsOk = true;
+  for (const [r, want] of bounds) {
+    CV.setWeaponRoll(() => r);
+    if (CV.rollWeaponType() !== want) weightsOk = false;
+  }
+  CV.setWeaponRoll(null);
+  ok(weightsOk && CV.weaponWeights.join(',') === '34,20,20,12,9,5',
+     'weapon rarity weights by tier, soul cannon rarest');
+  // spawn cap 2, despawn 60s, pickup grants + auto-switch best
+  aiReset();
+  CV.G.weaponT = 999; CV.G.ammoT = 999;
+  const pk1 = CV.spawnWeaponPickup(1);
+  CV.spawnWeaponPickup(2); CV.spawnWeaponPickup(3);
+  ok(pk1 && CV.weaponPickups.length === 2, 'weapon spawn cap 2 unclaimed');
+  pk1.x = CV.player.x; pk1.z = CV.player.z;
+  CV.updateWeapons(0.1);
+  ok(CV.owned()[1] && CV.curWeapon() === 1 &&
+     CV.ammoPool().shells === 12,
+     'shotgun pickup grants shells, auto-switches to it');
+  CV.weaponPickups[0].t = 59;
+  CV.updateWeapons(2);
+  ok(CV.weaponPickups.length === 0, 'weapon pickup despawns at 60s');
+  // auto-switch best: super over shotgun, shotgun pickup keeps plasma
+  CV.grantWeapon(2);
+  ok(CV.curWeapon() === 2, 'pickup super shotgun switches from shotgun');
+  CV.grantWeapon(5);
+  CV.grantWeapon(1);
+  ok(CV.curWeapon() === 5, 'pickup shotgun while holding plasma stays plasma');
+  // shared pools: chaingun + pistol bullets, super 2 shells, soul 40 cells
+  aiReset();
+  CV.grantWeapon(3);
+  const b0 = CV.ammoPool().bullets;
+  CV.G.fireT = 0; CV.fire();
+  ok(CV.ammoPool().bullets === b0 - 1, 'chaingun consumes shared bullets');
+  CV.switchWeapon(0);
+  CV.G.ammo = 0; CV.G.fireT = 0; CV.fire(); /* reload from pool */
+  for (let i = 0; i < 100; i++) CV.update(1 / 60);
+  ok(CV.G.ammo === 8 && CV.ammoPool().bullets === b0 - 1 - 8,
+     'pistol reload draws from shared bullet pool');
+  CV.grantWeapon(2);
+  CV.switchWeapon(2); /* chaingun outranks super in auto-switch */
+  const sh0 = CV.ammoPool().shells;
+  CV.G.fireT = 0; CV.fire();
+  ok(CV.ammoPool().shells === sh0 - 2, 'super shotgun consumes 2 shells');
+  CV.grantWeapon(6);
+  const c0 = CV.ammoPool().cells;
+  CV.G.fireT = 0; CV.fire();
+  ok(CV.ammoPool().cells === c0 - 40 && CV.G.soulChargeT > 0,
+     'soul cannon consumes 40 cells, charges');
+  CV.updateWeapons(1);
+  ok(CV.pshots.some(f => f.kind === 'soul'), 'soul orb launches after charge');
+  CV.pshots.length = 0;
+  // shotgun pellets one-shot a normal brute close, super hits harder
+  aiReset();
+  CV.grantWeapon(1);
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 6);
+    e.hp = 3; CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    ok(!e.alive, 'shotgun pellets one-shot normal brute close');
+  }
+  aiReset();
+  CV.grantWeapon(2);
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 6);
+    e.hp = 20; CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    ok(e.hp <= 12, 'super shotgun 14 pellets land (hp ' + e.hp + ')');
+  }
+  // rocket splash + self-damage point blank
+  aiReset();
+  CV.grantWeapon(4);
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
+    e.hp = 20; CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    for (let i = 0; i < 90 && CV.pshots.length; i++) CV.updateWeapons(1 / 60);
+    ok(e.hp < 20 && CV.G.health === 100,
+       'rocket splash damages brute, no self hit at range');
+    e.x = arenaSpot.x; e.z = arenaSpot.z - 3; e.hp = 30;
+    CV.G.fireT = 0; CV.fire();
+    for (let i = 0; i < 90 && CV.pshots.length; i++) CV.updateWeapons(1 / 60);
+    ok(CV.G.health < 100, 'rocket point blank self-damage');
+  }
+  // plasma projectile 2 damage, shield blocks frontal plasma
+  aiReset();
+  CV.grantWeapon(5);
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 10);
+    e.hp = 10; CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    for (let i = 0; i < 60 && CV.pshots.length; i++) CV.updateWeapons(1 / 60);
+    ok(e.hp === 8, 'plasma projectile deals 2');
+    e.elite = 'shield'; e.shieldHp = 6; e.shieldBroken = false;
+    e.shieldYaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    CV.G.fireT = 0; CV.fire();
+    for (let i = 0; i < 60 && CV.pshots.length; i++) CV.updateWeapons(1 / 60);
+    ok(e.hp === 8 && e.shieldHp === 5, 'shield blocks frontal plasma, chips');
+    e.elite = '';
+  }
+  // soul cannon area damage ignores shield
+  aiReset();
+  CV.grantWeapon(6);
+  {
+    const e1 = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 12);
+    const e2 = placeBrute(CV.enemies[1], arenaSpot.x + 3, arenaSpot.z - 14);
+    e1.hp = 20; e2.hp = 20; e1.elite = 'shield';
+    e1.shieldYaw = Math.atan2(CV.player.x - e1.x, -(CV.player.z - e1.z));
+    e1.shieldHp = 6; e1.shieldBroken = false;
+    CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    for (let i = 0; i < 240 && (CV.G.soulChargeT > 0 || CV.pshots.length); i++)
+      CV.updateWeapons(1 / 60);
+    ok(e1.hp === 6 && e2.hp === 6,
+       'soul cannon arcs to pack, ignores shield (' + e1.hp + ',' + e2.hp + ')');
+    e1.elite = '';
+  }
+  // switching: cycle owned only, dry chaingun falls to next best
+  aiReset();
+  CV.grantWeapon(1); CV.grantWeapon(3);
+  CV.switchWeapon(0);
+  CV.cycleWeapon(1);
+  ok(CV.curWeapon() === 1, 'cycle moves to next owned weapon');
+  ok(CV.switchWeapon(6) === false, 'cannot switch to unowned weapon');
+  CV.switchWeapon(3);
+  CV.ammoDrops.length = 0;
+  // drain bullets: chaingun last bullet auto-falls to shotgun
+  CV.grantWeapon(1);
+  CV.switchWeapon(3);
+  // set pool to 1 via repeated fire is slow; use grant math instead:
+  // fire chaingun until dry is bounded by pool, so shrink via pistol reloads
+  // (direct pool access is read-only copy, so drain with chaingun fire)
+  let guard = 0;
+  while (CV.curWeapon() === 3 && guard++ < 400) {
+    CV.G.fireT = 0; CV.fire();
+  }
+  ok(CV.curWeapon() === 1 || CV.curWeapon() === 0,
+     'dry chaingun auto-switches down (now ' + CV.curWeapon() + ')');
+  // fists when everything empty, ammo pickup switches back up
+  aiReset();
+  CV.G.ammo = 0;
+  // drain bullet pool through chaingun
+  CV.grantWeapon(3);
+  guard = 0;
+  while (CV.ammoPool().bullets > 0 && guard++ < 400) {
+    CV.switchWeapon(3); CV.G.fireT = 0; CV.fire();
+  }
+  CV.autoBestWeapon();
+  ok(CV.curWeapon() === 7, 'all ammo empty falls back to fists');
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 2);
+    e.hp = 5; CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    ok(e.hp === 3, 'fists melee 2 damage short range');
+  }
+  CV.ammoDrops.push({x: CV.player.x, z: CV.player.z,
+    y: CV.heightAt(CV.player.x, CV.player.z),
+    pool: 'bullets', amt: 24, t: 0});
+  CV.updateWeapons(0.1);
+  ok(CV.curWeapon() !== 7 && CV.ammoPool().bullets >= 24,
+     'ammo pickup auto-switches back up from fists');
+  // random ammo spawns: cap 3, pickup adds, despawn 60s
+  aiReset();
+  CV.G.weaponT = 999; CV.G.ammoT = 999;
+  const ap = CV.spawnAmmoPickup('shells');
+  CV.spawnAmmoPickup('cells'); CV.spawnAmmoPickup('rockets');
+  CV.spawnAmmoPickup('bullets');
+  ok(ap && CV.ammoDrops.filter(a => a.spawned).length === 3,
+     'ammo spawn cap 3 unclaimed');
+  ap.x = CV.player.x; ap.z = CV.player.z;
+  CV.updateWeapons(0.1);
+  ok(CV.ammoPool().shells === 8, 'ammo pickup adds pool ammo');
+  CV.ammoDrops.forEach(a => { a.t = 59; });
+  CV.updateWeapons(2);
+  ok(CV.ammoDrops.filter(a => a.spawned).length === 0,
+     'spawned ammo despawns at 60s');
+  // ammo drop on kill, weighted pool roll
+  CV.setAmmoRoll(() => 0.1);
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 8);
+    e.hp = 1;
+    CV.damageEnemy(e, 1, {});
+    ok(CV.ammoDrops.length >= 1, 'brute kill can drop ammo');
+  }
+  CV.setAmmoRoll(null);
+  // shield redesign: turn lag, windup window, break after 6 chips
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 9);
+    e.elite = 'shield'; e.hp = 20; e.shieldHp = 6; e.shieldBroken = false;
+    e.state = 'chase';
+    e.shieldYaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    // dash behind: shield turns only 1.6 rad/s, shot lands
+    CV.teleport(e.x, e.z - 9);
+    CV.setYaw(Math.PI);
+    CV.update(0.1);
+    CV.G.fireT = 0; CV.fire();
+    ok(e.hp === 19, 'dash behind shield within turn lag lands damage');
+    // windup drops shield: frontal shot damages
+    CV.teleport(arenaSpot.x, arenaSpot.z);
+    e.x = arenaSpot.x; e.z = arenaSpot.z - 9;
+    e.shieldYaw = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    e.state = 'windup'; e.windupKind = 'fire'; e.stateT = 9;
+    CV.setYaw(0); CV.G.fireT = 0; CV.fire();
+    ok(e.hp === 18, 'windup window frontal shot damages shield brute');
+    e.state = 'chase';
+    // six blocked hits break it, seventh damages frontally
+    for (let i = 0; i < 6; i++) { CV.G.fireT = 0; CV.G.ammo = 8; CV.fire(); }
+    ok(e.shieldBroken && e.hp === 18,
+       'shield breaks after 6 blocked hits (hp ' + e.hp + ')');
+    CV.G.fireT = 0; CV.G.ammo = 8; CV.fire();
+    ok(e.hp === 17, 'broken shield frontal damage works');
+    e.elite = '';
+  }
+  // shield turn rate exact: 1.6 rad/s cap
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 9);
+    e.elite = 'shield'; e.shieldBroken = false; e.state = 'chase';
+    const want = Math.atan2(CV.player.x - e.x, -(CV.player.z - e.z));
+    e.shieldYaw = want - 1.0;
+    CV.update(0.1);
+    const turned = Math.abs((want - 1.0) - e.shieldYaw);
+    ok(Math.abs(turned - 0.16) < 0.03,
+       'shield turn capped 1.6 rad/s (' + turned.toFixed(3) + ' in 0.1s)');
+    e.elite = '';
+  }
+  CV.setLightningRoll(null);
+  CV.setCritRoll(null);
+}
+
 // 2h. adaptive soundtrack + layered SFX, stubbed AudioContext
 {
   const counts = {};
@@ -1924,7 +2160,9 @@ function bootFresh(storageData, glMode, search) {
     'clang','hurt','crit','melee','lava','windup','throw','sniper',
     'mortar','whistle','crackle','lunge','dash','dashReady','jump',
     'jump2','land','step','heal','vial','shard','spawn','thunder',
-    'start','win','lose','ui'];
+    'start','win','lose','ui','shotgun','super','chaingun','rocket',
+    'boom','plasma','soulCharge','soulFire','weaponPickup','switch',
+    'shieldBreak'];
   let sfxOk = true;
   for (const n of names) {
     actx.currentTime += 10;
@@ -2356,6 +2594,22 @@ aiReset();
   CV.render();
 }
 writePng('frame-elites.png');
+
+// weapons shot: super shotgun viewmodel + glowing weapon pickup
+aiReset();
+{
+  CV.setViewport(1280, 720);
+  CV.grantWeapon(2);
+  const pk = CV.spawnWeaponPickup(6);
+  if (pk) { pk.x = arenaSpot.x + 2; pk.z = arenaSpot.z - 9;
+    pk.y = CV.heightAt(pk.x, pk.z); }
+  const e = placeBrute(CV.enemies[0], arenaSpot.x - 3, arenaSpot.z - 13);
+  e.state = 'chase';
+  CV.setYaw(0);
+  CV.G.toastT = 0;
+  CV.render();
+}
+writePng('frame-weapons.png');
 
 // shader previews (software approximation, node has no GLSL):
 // portal menu + settings panel, tall aspect

@@ -18,8 +18,9 @@ Open `index.html`, or play the GitHub Pages build.
 
 - Desktop: WASD or arrows to move, mouse to look, click to fire,
   Space to jump (twice for double jump), Shift to dash, R to reload,
-  M to mute.
-- Touch: left stick to move, drag right side to look, FIRE, JUMP and DASH buttons.
+  1-7 to switch guns, Q/E or mouse wheel to cycle, M to mute.
+- Touch: left stick to move, drag right side to look, FIRE, JUMP, DASH
+  and WEAPON buttons.
 - Jumping goes higher and launches you forwards a little, even from
   a standstill. Strafe as you jump and the launch carries sideways
   too. Press jump again in midair to double jump, with its own
@@ -46,7 +47,9 @@ Open `index.html`, or play the GitHub Pages build.
   at -30%. Brutes always aim at where you are when they throw,
   never where you will be, so keep strafing. From shard 2,
   about 1 in 4 spawned brutes is an elite: shield brutes block
-  frontal shots (flank them), splitters burst into two mini-brutes
+  frontal shots (the shield turns at 1.6 rad/s and lags, drops
+  during windup, and breaks after 6 blocked hits, so flank, dash
+  behind, or shoot the windup), splitters burst into two mini-brutes
   on death, and mortar brutes lob arcing fireballs over tree cover
   onto a marked landing spot (splash 8, move off the marker). Shard brutes have a 25% chance of respawning about
   20 seconds after you kill them, and the roll repeats each death.
@@ -75,9 +78,25 @@ Open `index.html`, or play the GitHub Pages build.
   2 seconds without taking damage (lava ticks reset that delay).
   Only a full 200 leaves pickups in place. The FOES counter beside
   KILLS in the HUD shows every living enemy, brutes, elites and
-  minis, materialising spawns included. The gun
-  holds 8 rounds and reloads slowly (1.4s), so reload timing
-  matters. Reserve ammo is infinite.
+  minis, materialising spawns included.
+- Guns spawn in randomly, higher tiers rarer: a weapon pickup every
+  45-75 seconds (max 2 unclaimed, gone after 60s) plus a 50% chance
+  on each shard. Weights: shotgun 34%, super shotgun 20%, chaingun
+  20%, rocket launcher 12%, plasma rifle 9%, soul cannon 5%.
+  Picking one up auto-switches to the best gun you own with ammo;
+  a dry gun falls to the next best. Manual switching (1-7, Q/E,
+  wheel, WEAPON button) sticks until the next pickup or dry gun.
+  Ammo is shared Doom style: bullets feed pistol and chaingun
+  (start with 120, pistol mag 8, reload 1.4s from the pool), shells
+  feed both shotguns (super uses 2 per shot, 7 and 14 pellets),
+  rockets splash 12 and hurt you point blank, cells feed plasma
+  (1 per shot, 2 damage) and the soul cannon (40 per shot, slow
+  charge, arcing damage to a whole pack, ignores shields).
+  Random ammo pickups spawn every 30-50 seconds (max 3, weighted
+  bullets over shells over rockets over cells, biased to guns you
+  own) and brutes drop ammo on kills. If every pool runs dry you
+  fall back to fists (2 damage, short range) until ammo turns up,
+  so a run can never dead-end.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
   orb for 9 damage with a 25% crit chance for 18 (CRIT toast,

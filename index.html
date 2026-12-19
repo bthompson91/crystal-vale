@@ -57,6 +57,10 @@
   #btnDash{right:calc(16px + env(safe-area-inset-right));
     bottom:calc(116px + env(safe-area-inset-bottom));
     width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px)}
+  #btnWeapon{right:calc(108px + env(safe-area-inset-right));
+    bottom:calc(116px + env(safe-area-inset-bottom));
+    width:clamp(56px,14vmin,68px);height:clamp(56px,14vmin,68px);
+    font-size:11px}
   .tbtn.cool{opacity:.35}
   #stick{position:fixed;z-index:5;display:none;width:104px;height:104px;border-radius:50%;
     border:3px solid rgba(255,120,40,.55);background:rgba(10,6,8,.3);touch-action:none;pointer-events:none}
@@ -97,6 +101,7 @@
 <div class="tbtn" id="btnFire">FIRE</div>
 <div class="tbtn" id="btnJump">JUMP</div>
 <div class="tbtn" id="btnDash">DASH</div>
+<div class="tbtn" id="btnWeapon">WEAPON</div>
 <script>
 'use strict';
 /* Crystal Vale - voxel-space FPS prototype.
@@ -486,6 +491,7 @@ function initEnemy(e){
   e.patrolX=e.x;e.patrolZ=e.z;e.patrolT=1+e.id*0.4;
   e.strafeDir=e.id%2?1:-1;e.strafeT=1.4;
   e.path=null;e.pathIdx=0;e.pathTX=0;e.pathTZ=0;
+  e.shieldYaw=e.yaw;e.shieldHp=6;e.shieldBroken=false;e.lastChipKey=0;
   e.repathT=e.id*0.13;
 }
 
@@ -672,6 +678,95 @@ var FLASH_SPR=[
 "...a..a..a....",
 "..a...h...a...",
 "......a......."];
+/* shield orientation cues: shield shifts toward its facing side,
+   cracked stages as integrity drops, gone when broken or lowered */
+function shiftShield(dx,crack){
+  return SHIELD_SPR.map(function(row,i){
+    if(i<5||i>9)return row;
+    var out=row.split('');
+    for(var x=0;x<12;x++)out[x]='.';
+    for(var x2=0;x2<12;x2++){
+      var nx=x2+dx;
+      if(nx>=0&&nx<12&&row[x2]!=='.')out[nx]=row[x2];
+    }
+    if(crack&&i>=6&&i<=8)out[5]='k';
+    if(crack>1&&i>=6&&i<=9)out[7]='k';
+    return out.join('');
+  });
+}
+var SHIELD_L=shiftShield(-2,0),SHIELD_R=shiftShield(2,0);
+var SHIELD_CRACK=shiftShield(0,2);
+/* weapon viewmodels: original pixel guns, one silhouette/colour
+   family per tier, drawn bottom centre like the pistol */
+function gunVariant(body,core,wide){
+  return GUN_SPR.map(function(row,i){
+    var out='';
+    for(var x=0;x<row.length;x++){
+      var ch=row[x];
+      if(ch==='C')ch=body;
+      else if(ch==='a')ch=core;
+      out+=ch;
+    }
+    if(wide&&i<7)out=out.replace('k'+body+'k','k'+body+body+body+'k');
+    return out;
+  });
+}
+var GUN_SPRS=[GUN_SPR,
+  gunVariant('o','a',false),   /* shotgun: scorched wood pump */
+  gunVariant('r','a',true),    /* super shotgun: twin wide barrels */
+  gunVariant('m','h',false),   /* chaingun: pale metal */
+  gunVariant('S','o',true),    /* rocket: fat tube */
+  gunVariant('c','h',false),   /* plasma: cyan core family */
+  gunVariant('d','a',true)];   /* soul cannon: dark, huge bore */
+var FIST_SPR=[ /* bare fist viewmodel, last resort */
+".....................",
+".....................",
+".....................",
+".....................",
+".....................",
+".....................",
+".......kkkkkkk.......",
+"......koooooook......",
+".....kookookook......",
+".....koooooooook.....",
+"......koooooook......",
+".......kCCCCCk.......",
+".......kCCCCCk.......",
+"......kCCCCCCCk......",
+"......kCCCCCCCk......",
+".....kCCCCCCCCCk.....",
+".....kCCCCCCCCCk.....",
+"....kCCCCCCCCCCCk....",
+"...kCCCCCCCCCCCCCk...",
+"..kCCCCCCCCCCCCCCCk.."];
+var WEAPON_SPR=[ /* glowing pickup gun silhouette */
+"............",
+"..kkkkkkkk..",
+".koooooooook",
+".kk..kk.....",
+"....kk......",
+"...kkk......"];
+var ROCKET_SPR=[
+"..oo..",
+".oaho.",
+"oahhao",
+"oahhao",
+".oooo.",
+"..kk.."];
+var PLASMA_SPR=[
+".cccc.",
+"chhhhc",
+"chsshc",
+"chhhhc",
+".cccc."];
+var SOUL_SPR=[
+"..dddd..",
+".daaaad.",
+"dahhhhad",
+"dahsshad",
+"dahhhhad",
+".daaaad.",
+"..dddd.."];
 /* ---------- 3x5 font ---------- */
 var FONT={
 A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",
@@ -768,6 +863,7 @@ function resetRun(){
     h.y=heightAt(h.x,h.z);});
   fireballs.length=0;
   particles.length=0;
+  resetWeapons();
 }
 function startGame(){
   if(typeof settingsOpen!=='undefined'&&settingsOpen)return;
@@ -1071,6 +1167,40 @@ function sfx(name,x,z){
     N(0.5,0.25,2400,300,'lowpass',{prio:2});
     [110,164.8,220].forEach(function(f){
       T(f,f,0.7,'sawtooth',0.06,{filter:'lowpass',ff:900,delay:true});});
+  }else if(name==='shotgun'||name==='super'){
+    var sup=name==='super';
+    N(sup?0.34:0.24,0.75,2400*r,300,'lowpass',{prio:3});
+    T(sup?95:120,34,sup?0.4:0.3,'sine',0.75,{prio:3});
+    N(0.06,0.25,1800,900,'bandpass',{when:t+(sup?0.55:0.38),q:4});
+    N(0.06,0.25,1400,800,'bandpass',{when:t+(sup?0.72:0.52),q:4});
+  }else if(name==='chaingun'){
+    N(0.05,0.32,3600*r,900,'highpass',{prio:2});
+    T(180*r,60,0.07,'sine',0.3,{prio:2});
+  }else if(name==='rocket'){
+    N(0.55,0.55,900,2400,'bandpass',{q:1.1,prio:3,attack:0.05});
+    T(70,150,0.5,'sawtooth',0.22,{filter:'lowpass',ff:700,prio:3});
+  }else if(name==='boom'){
+    N(0.7,0.8,1600,70,'lowpass',{prio:3});
+    T(80,26,0.75,'sine',0.85,{prio:3});
+  }else if(name==='plasma'){
+    T(1250*r,320,0.13,'square',0.16,{filter:'bandpass',ff:1500,q:2,prio:2});
+    T(2400*r,700,0.09,'sine',0.1,{prio:2});
+  }else if(name==='soulCharge'){
+    T(90,620,0.75,'sawtooth',0.16,{filter:'bandpass',ff:900,q:4,prio:3,attack:0.4});
+    N(0.75,0.14,500,3800,'bandpass',{q:2,prio:3,attack:0.45});
+  }else if(name==='soulFire'){
+    T(620,60,0.8,'sawtooth',0.35,{filter:'lowpass',ff:1100,prio:3});
+    N(0.8,0.5,3000,200,'lowpass',{prio:3});
+    T(48,30,0.9,'sine',0.7,{prio:3});
+  }else if(name==='weaponPickup'||name==='switch'){
+    [330,494,659].forEach(function(f,i){
+      T(f,f,0.16,'square',0.1,{when:t+i*0.06,delay:true,prio:2});});
+    N(0.08,0.18,2200,1200,'bandpass',{q:4,prio:2});
+  }else if(name==='shieldBreak'){
+    [1560,2210,3130,880].forEach(function(f,i){
+      T(f*r,f*0.5,0.4,'square',0.13,{when:t+i*0.03,
+        filter:'bandpass',ff:f,q:7,prio:3});});
+    N(0.35,0.4,4200,500,'highpass',{prio:3});
   }else if(name==='win'){
     [220,261.6,329.6,440,659.3].forEach(function(f,i){
       T(f,f,0.55,'sawtooth',0.09,
@@ -1242,82 +1372,417 @@ function spawnParticles(x,y,z,col,n,spread){
       life:0.5+rng()*0.4,col:col});
   }
 }
-function startReload(){
-  if(G.reloadT>0||G.ammo===G.mag)return;
-  G.reloadT=1.4;sfx('reload'); /* scarce: slower reload */
+/* ---------- weapons: Doom-style arsenal, original guns ----------
+   1 pistol, 2 shotgun, 3 super shotgun, 4 chaingun, 5 rocket,
+   6 plasma, 7 soul cannon, plus fists as the no-ammo fallback.
+   Shared ammo pools, Doom style: bullets feed pistol + chaingun,
+   shells feed both shotguns (super uses 2), rockets alone, cells
+   feed plasma (1) + soul cannon (40). Pickups spawn randomly,
+   higher tiers rarer. Auto-switch: pickup equips the best owned
+   gun with ammo, dry gun falls to next best, fists last. */
+var WEAPONS=[
+ {name:'PISTOL',short:'PISTOL',pool:'bullets',rate:0.16},
+ {name:'SHOTGUN',short:'SHOTGUN',pool:'shells',rate:0.95,cost:1},
+ {name:'SUPER SHOTGUN',short:'SUPER SG',pool:'shells',rate:1.5,cost:2},
+ {name:'CHAINGUN',short:'CHAINGUN',pool:'bullets',rate:0.075,cost:1},
+ {name:'ROCKET LAUNCHER',short:'ROCKET',pool:'rockets',rate:1.1,cost:1},
+ {name:'PLASMA RIFLE',short:'PLASMA',pool:'cells',rate:0.09,cost:1},
+ {name:'SOUL CANNON',short:'SOUL CANNON',pool:'cells',rate:1.6,cost:40},
+ {name:'FISTS',short:'FISTS',pool:'',rate:0.35}];
+var WEAPON_WEIGHTS=[34,20,20,12,9,5]; /* shotgun..soul cannon */
+var WEAPON_GRANT=[0,12,12,80,6,80,80,0]; /* pool ammo on pickup */
+var owned=[true,false,false,false,false,false,false,true];
+var ammoPool={bullets:120,shells:0,rockets:0,cells:0};
+var curW=0;
+var weaponPickups=[],ammoDrops=[],pshots=[];
+var weaponRollFn=null,ammoRollFn=null; /* harness hooks */
+var shotSeq=0;
+function weaponAmmo(i){
+  if(i===0)return G.ammo+ammoPool.bullets;
+  if(i===7)return 1;
+  return Math.floor(ammoPool[WEAPONS[i].pool]/(WEAPONS[i].cost||1));
 }
-function fire(){
-  if(G.mode!=='playing'||G.fireT>0||G.reloadT>0)return;
-  if(G.ammo<=0){sfx('dry');startReload();return;}
-  G.ammo--;G.fireT=0.16;G.recoil=1;G.muzzle=0.055;
-  sfx('shoot');
-  alertBrutes(player.x,player.z,36); /* gunfire is loud */
+function bestWeapon(){
+  for(var i=6;i>=0;i--)if(owned[i]&&weaponAmmo(i)>0)return i;
+  return 7; /* fists, run can never dead-end */
+}
+function switchWeapon(i){
+  if(i<0||i>7||!owned[i])return false;
+  if(i!==7&&weaponAmmo(i)<=0&&i!==0)return false;
+  curW=i;G.fireT=Math.max(G.fireT,0.22);G.chainHeat=0;
+  sfx('switch');return true;
+}
+function autoBestWeapon(){
+  var b=bestWeapon();
+  if(b!==curW)switchWeapon(b);
+  return curW;
+}
+function cycleWeapon(dir){
+  for(var n=1;n<=8;n++){
+    var i=(curW+dir*n%8+8)%8;
+    if(owned[i]&&(i===7||weaponAmmo(i)>0)){switchWeapon(i);return curW;}
+  }
+  return curW;
+}
+function resetWeapons(){
+  owned=[true,false,false,false,false,false,false,true];
+  ammoPool={bullets:120,shells:0,rockets:0,cells:0};
+  curW=0;weaponPickups.length=0;ammoDrops.length=0;pshots.length=0;
+  G.weaponT=25;G.ammoT=20;G.chainHeat=0;G.soulChargeT=0;
+}
+function rollWeaponType(){
+  var r=(weaponRollFn?weaponRollFn():rng())*100,acc=0;
+  for(var i=0;i<6;i++){acc+=WEAPON_WEIGHTS[i];if(r<acc)return i+1;}
+  return 6;
+}
+function spawnWeaponPickup(forceType){
+  if(weaponPickups.length>=2)return null; /* cap 2 unclaimed */
+  var type=forceType||rollWeaponType();
+  var best=null;
+  for(var t2=0;t2<90&&!best;t2++){
+    var ang=rng()*6.283,rad=12+rng()*28;
+    var x=player.x+Math.sin(ang)*rad,z=player.z+Math.cos(ang)*rad;
+    if(x<10||x>MAP-11||z<10||z>MAP-11)continue;
+    var h=heightAt(x,z);
+    if(h<WATER+0.4)continue;
+    if(Math.abs(heightAt(x+2,z)-h)+Math.abs(heightAt(x,z+2)-h)>2.4)continue;
+    var ok=true;
+    for(var j=0;j<trees.length;j++){
+      var tdx=x-trees[j].x,tdz=z-trees[j].z;
+      var need=treeRadius(trees[j])+0.8;
+      if(tdx*tdx+tdz*tdz<need*need){ok=false;break;}
+    }
+    if(ok)best={x:x,z:z};
+  }
+  if(!best)return null;
+  var pk={x:best.x,z:best.z,y:heightAt(best.x,best.z),type:type,t:0};
+  weaponPickups.push(pk);
+  showToast(WEAPONS[type].name+' SPAWNED');
+  sfx('spawn',best.x,best.z);
+  return pk;
+}
+function grantWeapon(type){
+  var isNew=!owned[type];
+  owned[type]=true;
+  var pool=WEAPONS[type].pool;
+  if(pool)ammoPool[pool]+=WEAPON_GRANT[type];
+  showToast((isNew?'GOT ':'')+WEAPONS[type].name);
+  sfx('weaponPickup');
+  autoBestWeapon(); /* best gun in hand after every pickup */
+}
+function dropAmmo(e){
+  var r=ammoRollFn?ammoRollFn():rng();
+  if(r>=0.42)return; /* 42% of kills drop ammo */
+  var roll=rng(),pool,amt;
+  if(roll<0.45){pool='bullets';amt=24;}
+  else if(roll<0.70){pool='shells';amt=6;}
+  else if(roll<0.85){pool='rockets';amt=2;}
+  else{pool='cells';amt=30;}
+  if(e.elite)amt*=2; /* elites drop bigger */
+  if(e.mini)amt=Math.max(1,Math.round(amt/2));
+  ammoDrops.push({x:e.x,z:e.z,y:heightAt(e.x,e.z),pool:pool,amt:amt,t:0});
+}
+/* shield block: front arc of the lagging shield facing, dropped
+   during windup/throw and lunge recovery, chips per shot event,
+   breaks after 6 blocked hits for the rest of its life */
+function shieldBlocks(e,fromX,fromZ,chipKey){
+  if(e.elite!=='shield'||e.shieldBroken)return false;
+  if(e.state==='windup'||e.state==='recover')return false;
+  var toSrc=Math.atan2(fromX-e.x,-(fromZ-e.z));
+  var diff=Math.atan2(Math.sin(toSrc-(e.shieldYaw||0)),
+    Math.cos(toSrc-(e.shieldYaw||0)));
+  if(Math.abs(diff)>=1.05)return false;
+  e.flash=0.08;G.hitmark=0.1;sfx('clang',e.x,e.z);addHeat(0.05);
+  alertEnemy(e,player.x,player.z);
+  spawnParticles(e.x,heightAt(e.x,e.z)+1.5,e.z,15,10,5);
+  if(chipKey&&e.lastChipKey!==chipKey){
+    e.lastChipKey=chipKey;e.shieldHp--;
+    if(e.shieldHp<=0){
+      e.shieldBroken=true;sfx('shieldBreak',e.x,e.z);
+      showToast('SHIELD BROKEN');
+      spawnParticles(e.x,heightAt(e.x,e.z)+1.5,e.z,3,24,7);
+    }
+  }
+  return true;
+}
+function damageEnemy(e,dmg,opts){
+  opts=opts||{};
+  if(!e.alive)return false;
+  if(!opts.ignoreShield&&
+     shieldBlocks(e,opts.fromX!==undefined?opts.fromX:player.x,
+       opts.fromZ!==undefined?opts.fromZ:player.z,opts.chipKey))
+    return false;
+  e.hp-=dmg;e.flash=0.12;G.hitmark=0.18;
+  alertEnemy(e,player.x,player.z);
+  if(e.hp>0){
+    e.state='stagger';e.stateT=0.3;e.windupKind='';e.throwKind='';
+  }
+  var by=heightAt(e.x,e.z)+1.3;
+  spawnParticles(e.x,by,e.z,1,8,4);
+  if(e.hp<=0){
+    e.alive=false;G.kills++;addHeat(0.12);
+    sfx(e.elite==='splitter'?'splitter':
+      (e.mini?'miniKill':'kill'),e.x,e.z);
+    if(e.shard&&rollRespawn())
+      pendingRespawns.push({t:20,elite:e.elite||''});
+    if(e.elite==='splitter'){
+      spawnMiniAt(e.x-1.2,e.z);
+      spawnMiniAt(e.x+1.2,e.z);
+      showToast('SPLITTER BURSTS');
+    }else{
+      healthDrops.push({x:e.x,z:e.z,y:heightAt(e.x,e.z),t:0,amount:6});
+      dropAmmo(e);
+    }
+    spawnParticles(e.x,by,e.z,13,20,6);
+    spawnParticles(e.x,by,e.z,1,10,5);
+    if(e.elite!=='splitter')
+      showToast(e.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
+  }else{sfx('hit',e.x,e.z);addHeat(0.06);}
+  return true;
+}
+function hitscanShot(ang,dmg,chipKey,maxDist){
   var eyeY=heightAt(player.x,player.z)+1.7+player.yOff;
   var best=null,bestDist=1e9;
   enemies.forEach(function(e){
     if(!e.alive)return;
     var dx=e.x-player.x,dz=e.z-player.z;
     var dist=Math.sqrt(dx*dx+dz*dz);
-    if(dist>95||dist>=bestDist)return;
-    var ang=Math.atan2(dx,-dz);
-    var diff=Math.atan2(Math.sin(ang-player.yaw),Math.cos(ang-player.yaw));
+    if(dist>(maxDist||95)||dist>=bestDist)return;
+    var ea=Math.atan2(dx,-dz);
+    var diff=Math.atan2(Math.sin(ea-ang),Math.cos(ea-ang));
     var tol=Math.atan2(1.05,Math.max(2,dist))+YAW_STEP*0.6;
     if(Math.abs(diff)>tol)return;
     var ey=heightAt(e.x,e.z)+1.2;
     if(!losClear(player.x,player.z,eyeY,e.x,e.z,ey))return;
     best=e;bestDist=dist;
   });
-  if(best&&best.elite==='shield'){
-    /* bone shield blocks the front arc: flank or dash behind */
-    var toPlayer=Math.atan2(player.x-best.x,-(player.z-best.z));
-    var facing=Math.atan2(Math.sin(toPlayer-best.yaw),
-      Math.cos(toPlayer-best.yaw));
-    if(Math.abs(facing)<1.05){
-      best.flash=0.08;G.hitmark=0.1;sfx('clang',best.x,best.z);addHeat(0.05);
-      alertEnemy(best,player.x,player.z);
-      spawnParticles(best.x,heightAt(best.x,best.z)+1.5,best.z,15,10,5);
-      if(G.ammo<=0)startReload();
+  if(best)return damageEnemy(best,dmg,{chipKey:chipKey});
+  var fx=Math.sin(ang),fz=-Math.cos(ang);
+  for(var d=2;d<70;d+=1.2){
+    var px=player.x+fx*d,pz=player.z+fz*d;
+    if(heightAt(px,pz)>=eyeY-0.1){
+      spawnParticles(px,heightAt(px,pz)+0.3,pz,8,5,2.5);break;
+    }
+  }
+  return false;
+}
+function startReload(){
+  if(curW!==0||G.reloadT>0||G.ammo===G.mag)return;
+  if(ammoPool.bullets<=0)return;
+  G.reloadT=1.4;sfx('reload'); /* scarce: slower reload */
+}
+function spawnPshot(kind,speed){
+  var eyeY=heightAt(player.x,player.z)+1.55+player.yOff;
+  pshots.push({kind:kind,x:player.x+Math.sin(player.yaw)*0.8,
+    y:eyeY,z:player.z-Math.cos(player.yaw)*0.8,
+    vx:Math.sin(player.yaw)*speed,vy:0,
+    vz:-Math.cos(player.yaw)*speed,life:4});
+}
+function fire(){
+  if(G.mode!=='playing'||G.fireT>0||G.reloadT>0)return;
+  var w=WEAPONS[curW];
+  shotSeq++;
+  if(curW===7){ /* fists: short range, 2 damage, fast swing */
+    G.fireT=w.rate;G.recoil=0.7;G.muzzle=0;sfx('lunge');
+    alertBrutes(player.x,player.z,10);
+    hitscanShot(player.yaw,2,shotSeq,2.8);
+    return;
+  }
+  if(curW===0){
+    if(G.ammo<=0){
+      if(ammoPool.bullets>0){sfx('dry');startReload();}
+      else autoBestWeapon();
       return;
     }
-  }
-  if(best){
-    best.hp--;best.flash=0.12;G.hitmark=0.18;
-    alertEnemy(best,player.x,player.z);
-    if(best.hp>0){
-      /* stagger interrupts windup and chase */
-      best.state='stagger';best.stateT=0.3;best.windupKind='';best.throwKind='';
+    G.ammo--;G.fireT=w.rate;G.recoil=1;G.muzzle=0.055;
+    sfx('shoot');alertBrutes(player.x,player.z,36);
+    hitscanShot(player.yaw,1,shotSeq);
+    if(G.ammo<=0){
+      if(ammoPool.bullets>0)startReload();
+      else autoBestWeapon();
     }
-    var by=heightAt(best.x,best.z)+1.3;
-    spawnParticles(best.x,by,best.z,1,8,4);
-    if(best.hp<=0){
-      best.alive=false;G.kills++;addHeat(0.12);
-      sfx(best.elite==='splitter'?'splitter':
-        (best.mini?'miniKill':'kill'),best.x,best.z);
-      if(best.shard&&rollRespawn())
-        pendingRespawns.push({t:20,elite:best.elite||''});
-      if(best.elite==='splitter'){
-        /* bursts into two minis, no orb of its own */
-        spawnMiniAt(best.x-1.2,best.z);
-        spawnMiniAt(best.x+1.2,best.z);
-        showToast('SPLITTER BURSTS');
-      }else healthDrops.push({x:best.x,z:best.z,
-        y:heightAt(best.x,best.z),t:0,amount:6});
-      spawnParticles(best.x,by,best.z,13,20,6);
-      spawnParticles(best.x,by,best.z,1,10,5);
-      if(best.elite!=='splitter')
-        showToast(best.mini?'MINI-BRUTE DOWN':'BRUTE DOWN');
-    }else{sfx('hit',best.x,best.z);addHeat(0.06);}
-  }else{
-    /* terrain impact puff along the shot line */
-    var fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
-    for(var d=2;d<70;d+=1.2){
-      var px=player.x+fx*d,pz=player.z+fz*d;
-      if(heightAt(px,pz)>=eyeY-0.1){
-        spawnParticles(px,heightAt(px,pz)+0.3,pz,8,5,2.5);break;
+    return;
+  }
+  var cost=w.cost||1;
+  if(ammoPool[w.pool]<cost){sfx('dry');autoBestWeapon();return;}
+  ammoPool[w.pool]-=cost;
+  G.muzzle=0.07;alertBrutes(player.x,player.z,40);
+  if(curW===1||curW===2){
+    var pellets=curW===1?7:14,spread=curW===1?0.09:0.13;
+    G.fireT=w.rate;G.recoil=curW===1?1.6:2.4;
+    sfx(curW===1?'shotgun':'super');
+    for(var i=0;i<pellets;i++){
+      var ang=player.yaw+(rng()-0.5)*2*spread;
+      hitscanShot(ang,1,shotSeq,34); /* pellet damage 1, close range */
+    }
+  }else if(curW===3){
+    G.chainHeat=Math.min(1,(G.chainHeat||0)+0.12);
+    G.fireT=0.16-0.085*G.chainHeat; /* spin-up to full rate */
+    G.recoil=0.5;sfx('chaingun');
+    var cspread=0.01+0.05*G.chainHeat;
+    hitscanShot(player.yaw+(rng()-0.5)*2*cspread,1,shotSeq);
+  }else if(curW===4){
+    G.fireT=w.rate;G.recoil=1.4;sfx('rocket');
+    spawnPshot('rocket',28);
+  }else if(curW===5){
+    G.fireT=w.rate;G.recoil=0.35;sfx('plasma');
+    spawnPshot('plasma',48);
+  }else if(curW===6){
+    G.fireT=w.rate;G.recoil=0.4;G.soulChargeT=0.8; /* slow charge */
+    sfx('soulCharge');
+  }
+  if(ammoPool[w.pool]<cost)autoBestWeapon();
+}
+function explodeRocket(f){
+  sfx('boom',f.x,f.z);addHeat(0.15);
+  spawnParticles(f.x,f.y,f.z,14,26,7);
+  spawnParticles(f.x,f.y,f.z,1,16,6);
+  enemies.slice().forEach(function(e){
+    if(!e.alive)return;
+    var d=Math.hypot(e.x-f.x,e.z-f.z);
+    if(d<4.2){
+      /* splash arcs over/around the shield: origin is the blast,
+         so a rocket behind a shield brute hurts it */
+      damageEnemy(e,Math.max(5,Math.round(12*(1-d/4.2)+3)),
+        {fromX:f.x,fromZ:f.z,chipKey:0});
+    }
+  });
+  var pd=Math.hypot(player.x-f.x,player.z-f.z);
+  if(pd<4.2)damagePlayer(Math.max(2,Math.round(10*(1-pd/4.2))));
+}
+function soulImpact(f){
+  sfx('boom',f.x,f.z);addHeat(0.3);G.shock=0;
+  spawnParticles(f.x,f.y,f.z,15,34,8);
+  enemies.slice().forEach(function(e){
+    if(!e.alive)return;
+    var d=Math.hypot(e.x-f.x,e.z-f.z);
+    if(d>26)return;
+    var ey=heightAt(e.x,e.z)+1.2;
+    if(!losClear(f.x,f.z,f.y,e.x,e.z,ey))return;
+    /* arcing soul damage ignores shields */
+    spawnParticles(e.x,ey,e.z,15,12,4);
+    damageEnemy(e,14,{ignoreShield:true});
+  });
+}
+function updatePshots(dt){
+  for(var i=pshots.length-1;i>=0;i--){
+    var f=pshots[i];
+    f.life-=dt;
+    var speed=Math.hypot(f.vx,f.vz);
+    var steps=Math.max(1,Math.ceil(speed*dt/0.45));
+    var dead=f.life<=0;
+    for(var st=0;st<steps&&!dead;st++){
+      f.x+=f.vx*dt/steps;f.z+=f.vz*dt/steps;
+      if(f.x<2||f.z<2||f.x>MAP-2||f.z>MAP-2){dead=true;break;}
+      if(f.y<heightAt(f.x,f.z)+0.15){dead=true;break;}
+      for(var tj=0;tj<trees.length;tj++){
+        var tdx=f.x-trees[tj].x,tdz=f.z-trees[tj].z;
+        var tr=treeRadius(trees[tj])*0.85;
+        if(tdx*tdx+tdz*tdz<tr*tr){dead=true;break;}
+      }
+      if(dead)break;
+      for(var ei=0;ei<enemies.length;ei++){
+        var e=enemies[ei];
+        if(!e.alive)continue;
+        var edx=f.x-e.x,edz=f.z-e.z;
+        if(edx*edx+edz*edz<1.7){
+          if(f.kind==='plasma')
+            damageEnemy(e,2,{fromX:f.x-f.vx*0.1,fromZ:f.z-f.vz*0.1,
+              chipKey:++shotSeq});
+          dead=true;break;
+        }
       }
     }
+    if(f.kind==='plasma'&&Math.random()<0.7)
+      spawnParticles(f.x,f.y,f.z,5,2,0.5);
+    if(dead){
+      if(f.kind==='rocket')explodeRocket(f);
+      else if(f.kind==='soul')soulImpact(f);
+      pshots.splice(i,1);
+    }
   }
-  if(G.ammo<=0)startReload();
+}
+var AMMO_POOLS=['bullets','shells','rockets','cells'];
+var AMMO_WEIGHTS=[45,25,15,15]; /* bullets most common */
+var AMMO_AMOUNTS={bullets:36,shells:8,rockets:3,cells:40};
+function rollAmmoPool(){
+  var weights=AMMO_WEIGHTS.map(function(w,i){
+    var pool=AMMO_POOLS[i],used=false;
+    WEAPONS.forEach(function(wp,wi){
+      if(owned[wi]&&wp.pool===pool)used=true;});
+    return used?w*1.6:w; /* bias toward owned weapons */
+  });
+  var total=weights.reduce(function(a,b){return a+b;},0);
+  var r=(ammoRollFn?ammoRollFn():rng())*total,acc=0;
+  for(var i=0;i<4;i++){acc+=weights[i];if(r<acc)return AMMO_POOLS[i];}
+  return 'bullets';
+}
+function spawnAmmoPickup(forcePool){
+  var unclaimed=ammoDrops.filter(function(a){return a.spawned;}).length;
+  if(unclaimed>=3)return null; /* cap 3 unclaimed */
+  var pool=forcePool||rollAmmoPool();
+  var best=null;
+  for(var t2=0;t2<90&&!best;t2++){
+    var ang=rng()*6.283,rad=10+rng()*30;
+    var x=player.x+Math.sin(ang)*rad,z=player.z+Math.cos(ang)*rad;
+    if(x<10||x>MAP-11||z<10||z>MAP-11)continue;
+    var h=heightAt(x,z);
+    if(h<WATER+0.4)continue;
+    if(Math.abs(heightAt(x+2,z)-h)+Math.abs(heightAt(x,z+2)-h)>2.4)continue;
+    var ok=true;
+    for(var j=0;j<trees.length;j++){
+      var tdx=x-trees[j].x,tdz=z-trees[j].z;
+      var need=treeRadius(trees[j])+0.8;
+      if(tdx*tdx+tdz*tdz<need*need){ok=false;break;}
+    }
+    if(ok)best={x:x,z:z};
+  }
+  if(!best)return null;
+  var pk={x:best.x,z:best.z,y:heightAt(best.x,best.z),pool:pool,
+    amt:AMMO_AMOUNTS[pool],t:0,spawned:true};
+  ammoDrops.push(pk);
+  return pk;
+}
+function updateWeapons(dt){
+  if(G.mode!=='playing')return;
+  G.chainHeat=Math.max(0,(G.chainHeat||0)-dt*0.8);
+  if(G.soulChargeT>0){
+    G.soulChargeT-=dt;
+    G.muzzle=0.05;
+    if(G.soulChargeT<=0){sfx('soulFire');G.recoil=2;spawnPshot('soul',17);}
+  }
+  G.weaponT-=dt;
+  if(G.weaponT<=0){
+    spawnWeaponPickup();
+    G.weaponT=45+rng()*30; /* every 45-75s, cap 2 unclaimed */
+  }
+  G.ammoT-=dt;
+  if(G.ammoT<=0){
+    spawnAmmoPickup();
+    G.ammoT=30+rng()*20; /* every 30-50s, cap 3 unclaimed */
+  }
+  for(var i=weaponPickups.length-1;i>=0;i--){
+    var pk=weaponPickups[i];pk.t+=dt;
+    if(pk.t>=60){weaponPickups.splice(i,1);continue;} /* despawn */
+    var dx=pk.x-player.x,dz=pk.z-player.z;
+    if(dx*dx+dz*dz<2.9){
+      weaponPickups.splice(i,1);
+      grantWeapon(pk.type);
+    }
+  }
+  for(var j=ammoDrops.length-1;j>=0;j--){
+    var ad=ammoDrops[j];ad.t+=dt;
+    if(ad.t>=(ad.spawned?60:30)){ammoDrops.splice(j,1);continue;}
+    var ax=ad.x-player.x,az=ad.z-player.z;
+    if(ax*ax+az*az<2.9){
+      ammoPool[ad.pool]+=ad.amt;
+      showToast('+'+ad.amt+' '+ad.pool.toUpperCase());
+      sfx('weaponPickup');
+      ammoDrops.splice(j,1);
+      if(curW===7)autoBestWeapon(); /* back up from fists */
+    }
+  }
+  updatePshots(dt);
 }
 function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
@@ -1902,6 +2367,15 @@ function updateEnemies(dt,eyeY){
     var dist=Math.sqrt(dx*dx+dz*dz);
     var see=e.mini?true:bruteCanSee(e,eyeY); /* minis always seek */
     if(see){e.lastX=player.x;e.lastZ=player.z;e.loseT=0;}
+    if(e.elite==='shield'&&!e.shieldBroken){
+      /* shield facing is its own angle, capped turn 1.6 rad/s:
+         it tracks you but lags, so strafing/dashing around a
+         shield brute opens its side and back for real shots */
+      var sWant=Math.atan2(player.x-e.x,-(player.z-e.z));
+      var sDiff=Math.atan2(Math.sin(sWant-(e.shieldYaw||0)),
+        Math.cos(sWant-(e.shieldYaw||0)));
+      e.shieldYaw=(e.shieldYaw||0)+clamp(sDiff,-1.6*dt,1.6*dt);
+    }
     else if(e.state==='chase'||e.state==='strafe')e.loseT+=dt;
 
     if(e.state==='materialise'){
@@ -2086,7 +2560,11 @@ function update(dt){
   }else player.dashCool=0;
   if(G.toastT>0)G.toastT-=dt;
   G.recoil=Math.max(0,G.recoil-dt*7);
-  if(G.reloadT>0){G.reloadT-=dt;if(G.reloadT<=0)G.ammo=G.mag;}
+  if(G.reloadT>0){G.reloadT-=dt;
+    if(G.reloadT<=0){
+      var take=Math.min(G.mag-G.ammo,ammoPool.bullets);
+      G.ammo+=take;ammoPool.bullets-=take;
+    }}
   if(keys['arrowleft'])player.yawRaw-=dt*2.4;
   if(keys['arrowright'])player.yawRaw+=dt*2.4;
   player.yaw=snappedYaw();
@@ -2224,6 +2702,7 @@ function update(dt){
       /* every shard answers: shard n spawns n+1 brutes, 7th too,
          then the win screen shows over the fresh horde */
       spawnShardBrutes(G.got);
+      if(rng()<0.5)spawnWeaponPickup(); /* shard weapon chance */
       if(G.got>=10){
         G.mode='won';sfx('win');syncNewValleyBtn();
         if(document.exitPointerLock)document.exitPointerLock();
@@ -2235,6 +2714,7 @@ function update(dt){
     }
   });
   updateHealth(dt);
+  updateWeapons(dt);
   updateRespawns(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);
   collideTreesPlayer(); /* knockback cannot shove you through a trunk */
@@ -2507,8 +2987,17 @@ function render(){
     var eH=e.mini?1.35:(e.elite==='mortar'?3.0:
       (e.elite==='shield'?2.8:(e.elite==='splitter'?2.6:
       (e.speedMul<0.9?2.85:2.7))));
-    var eType=e.elite==='shield'?7:(e.elite==='splitter'?8:
-      (e.elite==='mortar'?9:2));
+    var eType=e.elite==='splitter'?8:(e.elite==='mortar'?9:2);
+    if(e.elite==='shield'){
+      if(e.shieldBroken||e.state==='windup'||e.state==='recover')
+        eType=2; /* shield lowered: body exposed */
+      else{
+        var sTo=Math.atan2(player.x-e.x,-(player.z-e.z));
+        var sRel=Math.atan2(Math.sin(sTo-(e.shieldYaw||0)),
+          Math.cos(sTo-(e.shieldYaw||0)));
+        eType=e.shieldHp<=2?13:(sRel<-0.35?11:(sRel>0.35?12:7));
+      }
+    }
     pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,eType,eFlash,i,e.phase);
     if(e.state==='windup'&&e.windupKind==='fire'){
       /* raised claw glow, grows through the windup */
@@ -2546,6 +3035,29 @@ function render(){
     var pBob=Math.sin(G.time*2.6+i*2.1)*0.14;
     pushBB(hp2.x,hp2.z,hp2.y+0.3+pBob,0.9,1.05,6,0,320+i,0);
   }
+  for(i=0;i<weaponPickups.length;i++){
+    var wp=weaponPickups[i];
+    if(wp.t>50&&Math.sin(G.time*14)>0)continue; /* despawn blink */
+    var wBob=Math.sin(G.time*3+i*2.3)*0.18;
+    var wPulse=1+Math.sin(G.time*5+i)*0.12;
+    pushBB(wp.x,wp.z,wp.y+0.5+wBob,1.7*wPulse,1.0*wPulse,14,
+      wp.type>=5?4:0,500+i,0);
+    pushBB(wp.x,wp.z,wp.y+0.15,1.6,0.7,10,6,520+i,0);
+  }
+  for(i=0;i<ammoDrops.length;i++){
+    var ad2=ammoDrops[i];
+    if(ad2.t>(ad2.spawned?50:25)&&Math.sin(G.time*14)>0)continue;
+    var aType=ad2.pool==='shells'?19:(ad2.pool==='rockets'?15:
+      (ad2.pool==='cells'?16:18));
+    pushBB(ad2.x,ad2.z,ad2.y+0.35+Math.sin(G.time*3.4+i)*0.12,
+      ad2.spawned?0.95:0.65,ad2.spawned?0.95:0.65,aType,0,540+i,0);
+  }
+  for(i=0;i<pshots.length;i++){
+    var ps=pshots[i];
+    var psSize=ps.kind==='soul'?1.9:(ps.kind==='rocket'?0.85:0.6);
+    pushBB(ps.x,ps.z,ps.y-psSize/2,psSize,psSize,
+      ps.kind==='soul'?17:(ps.kind==='rocket'?15:16),0,560+i,0);
+  }
   /* reinitialise the index permutation every frame. Truncating last
      frame's sorted list when n drops keeps stale slots and drops
      current ones: whole items flicker in and out at any distance. */
@@ -2568,6 +3080,15 @@ function render(){
     else if(bbType[j]===5)spr=ORB_SPR;
     else if(bbType[j]===6)spr=HEALTH_SPR;
     else if(bbType[j]===7)spr=SHIELD_SPR;
+    else if(bbType[j]===11)spr=SHIELD_L;
+    else if(bbType[j]===12)spr=SHIELD_R;
+    else if(bbType[j]===13)spr=SHIELD_CRACK;
+    else if(bbType[j]===14)spr=WEAPON_SPR;
+    else if(bbType[j]===15)spr=ROCKET_SPR;
+    else if(bbType[j]===16)spr=PLASMA_SPR;
+    else if(bbType[j]===17)spr=SOUL_SPR;
+    else if(bbType[j]===18)spr=ORB_SPR;
+    else if(bbType[j]===19)spr=HEALTH_SPR;
     else if(bbType[j]===8)spr=SPLIT_SPR;
     else if(bbType[j]===9)spr=MORTAR_SPR;
     drawSprite(spr,sx,baseScreenY-dh,dw,dh,fwd,
@@ -2748,12 +3269,12 @@ function computeLayouts(){
   var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
     'SPACE JUMP X2 - SHIFT DASH',
-    'R RELOAD - M MUTE',
+    'R RELOAD - M MUTE - 1-7 GUNS',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
     'REGEN 6HP/S - DOUBLE DASH SHARD 6'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
-      'SHIFT DASH - R RELOAD','M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
+      'SHIFT DASH - R RELOAD','1-7 GUNS - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
       'REGEN - DOUBLE DASH AT 6','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
@@ -2860,7 +3381,7 @@ function drawViewmodelAndHud(){
   var gy=Math.round(H-gh+bobY2+G.recoil*7*gs/3);
   if(G.reloadT>0)gy+=Math.round(Math.sin((1.4-G.reloadT)/1.4*Math.PI)*12*gs/3);
   if(G.muzzle>0)drawSpriteFlat(FLASH_SPR,gx+gw/2-13*gs/2,gy-8*gs,gs);
-  drawSpriteFlat(GUN_SPR,gx,gy,gs);
+  drawSpriteFlat(curW===7?FIST_SPR:GUN_SPRS[curW],gx,gy,gs);
   /* HUD goes to the crisp overlay when shaders are on */
   if(shadersActive()){hudBuf32.fill(0);drawBuf=hudBuf32;}
   /* crosshair at screen centre + hitmarker */
@@ -2898,11 +3419,14 @@ function drawViewmodelAndHud(){
   drawText(L.foesX,L.foesY,'FOES '+aliveEnemies(),L.ks,1);
   drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
   /* ammo top right, clear of touch buttons */
-  var ammoTxt=G.reloadT>0?'RELOAD':(G.ammo+'/'+G.mag);
+  var ammoTxt=G.reloadT>0?'RELOAD':(curW===0?
+    (G.ammo+'/'+ammoPool.bullets):(curW===7?'--':
+    String(ammoPool[WEAPONS[curW].pool])));
   rect(L.ammo.x,L.ammo.y,L.ammo.w,L.ammo.h,0);
   rect(L.ammo.x,L.ammo.y+L.ammo.h-1,L.ammo.w,1,1);
   drawText(W-6,L.ammo.y+3,ammoTxt,s,
-    G.ammo<=3&&G.reloadT<=0?1:14,'r');
+    weaponAmmo(curW)<=3&&G.reloadT<=0?1:14,'r');
+  drawText(W-6,L.ammo.y+L.ammo.h+2,WEAPONS[curW].short,1,14,'r');
   /* dash refresh: label + bar, bright when a charge is ready.
      Two segments once double dash unlocks at shard 6. */
   drawText(L.dashX,L.dashY,'DASH',1,player.dashCharges>0?15:13);
@@ -3395,6 +3919,9 @@ window.addEventListener('keydown',function(ev){
   if([' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k)>=0)ev.preventDefault();
   if(k==='n'&&G.mode!=='playing'){newValley();return;}
   if(k==='r')startReload();
+  if(k>='1'&&k<='7')switchWeapon(k.charCodeAt(0)-49);
+  if(k==='q')cycleWeapon(-1);
+  if(k==='e')cycleWeapon(1);
   if(k==='m'){G.muted=!G.muted;applyMute();
     showToast(G.muted?'SOUND OFF':'SOUND ON');}
   if((k==='enter'||k===' ')&&G.mode!=='playing')startGame();
@@ -3418,6 +3945,9 @@ canvas.addEventListener('mousedown',function(ev){
   firing=true;fire();
 });
 window.addEventListener('mouseup',function(){firing=false;});
+window.addEventListener('wheel',function(ev){
+  if(G.mode==='playing')cycleWeapon(ev.deltaY>0?1:-1);
+},{passive:true});
 window.addEventListener('mousemove',function(ev){
   if(G.mode!=='playing')return;
   if(document.pointerLockElement===canvas){
@@ -3500,6 +4030,7 @@ bindButton('btnFire',function(){
 },function(){firing=false;});
 bindButton('btnJump',function(){jumpHeld=true;},function(){jumpHeld=false;});
 bindButton('btnDash',function(){dashHeld=true;},function(){dashHeld=false;});
+bindButton('btnWeapon',function(){cycleWeapon(1);},function(){});
 /* zoom lock: no pinch, no double-tap zoom, no dblclick zoom */
 ['gesturestart','gesturechange','gestureend'].forEach(function(name){
   document.addEventListener(name,function(ev){ev.preventDefault();},{passive:false});
@@ -3566,6 +4097,20 @@ window.CrystalVale={
     speedMul:escSpeedMul(),coolMul:escCoolMul()};},
   applyEscalation:applyEscalation,aliveElites:aliveElites,
   aliveEnemies:aliveEnemies,dashMax:dashMax,
+  weapons:WEAPONS,weaponWeights:WEAPON_WEIGHTS,
+  owned:function(){return owned.slice();},
+  ammoPool:function(){return Object.assign({},ammoPool);},
+  curWeapon:function(){return curW;},
+  switchWeapon:switchWeapon,cycleWeapon:cycleWeapon,
+  bestWeapon:bestWeapon,autoBestWeapon:autoBestWeapon,
+  grantWeapon:grantWeapon,spawnWeaponPickup:spawnWeaponPickup,
+  rollWeaponType:rollWeaponType,
+  setWeaponRoll:function(fn){weaponRollFn=fn;},
+  setAmmoRoll:function(fn){ammoRollFn=fn;},
+  weaponPickups:weaponPickups,ammoDrops:ammoDrops,pshots:pshots,
+  damageEnemy:damageEnemy,shieldBlocks:shieldBlocks,
+  spawnAmmoPickup:spawnAmmoPickup,rollAmmoPool:rollAmmoPool,
+  updateWeapons:updateWeapons,
   setEliteRoll:function(fn){eliteRollFn=fn;},
   setEliteType:function(fn){eliteTypeFn=fn;},
   rollCrit:rollCrit,setCritRoll:function(fn){critRollFn=fn;},

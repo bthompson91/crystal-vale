@@ -53,6 +53,20 @@ ok(html.includes('100dvw') && html.includes('100dvh') &&
 ok(html.includes('safe-area-inset-right') &&
    html.includes('safe-area-inset-bottom'),
    'touch buttons respect safe-area insets');
+{
+  const tbtn = html.match(/\.tbtn\{[^}]*\}/)[0];
+  const gear = html.match(/#gearBtn\{[^}]*\}/)[0];
+  ok(!tbtn.includes('border-radius') && !gear.includes('border-radius') &&
+     tbtn.includes('clip-path:polygon') && gear.includes('clip-path:polygon'),
+     'touch + FX buttons are chamfered plates, not circles');
+  ok(['#btnFire{clip-path', '#btnJump{clip-path', '#btnDash{clip-path',
+      '#btnWeapon{clip-path'].every(s => html.includes(s)) &&
+     html.includes('.tbtn.on::before') && html.includes('#gearBtn:active'),
+     'each button has its own clip polygon + pressed flash');
+  ok(tbtn.includes('clamp(64px,17vmin,80px)') &&
+     gear.includes('width:44px;height:44px'),
+     'button sizes unchanged by restyle');
+}
 ok(html.includes('orientationchange') && html.includes('visualViewport'),
    'resize + orientation handlers present');
 
@@ -249,7 +263,7 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
   ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
   const key = lay.hud.boxes.filter(b =>
     ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills', 'foes',
-     'ammo', 'toast', 'shardarrow', 'fx'].includes(b.label));
+     'ammo', 'toast', 'shardarrow', 'pickuparrow', 'fx'].includes(b.label));
   let clash = '';
   for (let i = 0; i < key.length; i++)
     for (let j = i + 1; j < key.length; j++)
@@ -2600,6 +2614,59 @@ function bootFresh(storageData, glMode, search) {
   ok(true, 'render with foes counter and dash segments runs');
 }
 
+// close weapon/ammo spawns + second pickup pointer
+{
+  CV.newValley(1337);
+  CV.start();
+  CV.enemies.forEach(e => e.alive = false);
+  CV.teleport(128, 128); CV.setYaw(0);
+  CV.G.weaponT = 9999; CV.G.ammoT = 9999;
+  let wOk = 0, wIn = 0;
+  for (let i = 0; i < 20; i++) {
+    CV.weaponPickups.length = 0;
+    const pk = CV.spawnWeaponPickup(1);
+    if (!pk) continue;
+    wOk++;
+    const d = Math.hypot(pk.x - CV.player.x, pk.z - CV.player.z);
+    if (d >= 11.9 && d <= 22.1) wIn++;
+  }
+  ok(wOk >= 15 && wIn === wOk,
+     'weapon spawns in close ring 12-22u (' + wIn + '/' + wOk + ')');
+  let aOk = 0, aIn = 0;
+  for (let i = 0; i < 20; i++) {
+    CV.ammoDrops.length = 0;
+    const pk = CV.spawnAmmoPickup('shells');
+    if (!pk) continue;
+    aOk++;
+    const d = Math.hypot(pk.x - CV.player.x, pk.z - CV.player.z);
+    if (d >= 9.9 && d <= 20.1) aIn++;
+  }
+  ok(aOk >= 15 && aIn === aOk,
+     'ammo spawns in close ring 10-20u (' + aIn + '/' + aOk + ')');
+  CV.weaponPickups.length = 0; CV.ammoDrops.length = 0;
+  ok(CV.pickupArrow() === null, 'pickup pointer hides when no pickup');
+  CV.weaponPickups.push({ x: 128, z: 98, y: 0, type: 2, t: 0 });
+  CV.ammoDrops.push({ x: 138, z: 128, y: 0, pool: 'shells', amt: 8,
+    t: 0, spawned: true });
+  let info = CV.pickupArrow();
+  ok(info && info.kind === 'ammo' && info.label === 'SHELLS' &&
+     info.dir8 === 2 && Math.abs(info.dist - 10) < 0.01,
+     'pickup pointer targets nearest ammo, labelled, points right');
+  CV.ammoDrops[0].x = 128; CV.ammoDrops[0].z = 168;
+  info = CV.pickupArrow();
+  ok(info && info.kind === 'weapon' && info.label === 'SUPER SG' &&
+     info.dir8 === 0 && Math.abs(info.dist - 30) < 0.01,
+     'pickup pointer retargets to nearer weapon, labelled, points ahead');
+  CV.ammoDrops[0].x = CV.player.x; CV.ammoDrops[0].z = CV.player.z;
+  CV.update(1 / 60);
+  info = CV.pickupArrow();
+  ok(info && info.kind === 'weapon',
+     'pickup pointer retargets after ammo collected');
+  CV.weaponPickups.length = 0;
+  ok(CV.pickupArrow() === null,
+     'pickup pointer hides after last pickup gone');
+}
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();
@@ -2692,6 +2759,63 @@ CV.newValley(1337);
 CV.start();
 CV.render();
 writePng('frame-arrow.png');
+// pickup pointer shot: shard arrow + bone pickup pointer under it
+{
+  CV.setViewport(393, 852);
+  CV.newValley(1337);
+  CV.start();
+  CV.enemies.forEach(e => e.alive = false);
+  CV.weaponPickups.length = 0; CV.ammoDrops.length = 0;
+  const fx = Math.sin(CV.player.yaw), fz = -Math.cos(CV.player.yaw);
+  const rx = Math.cos(CV.player.yaw), rz = Math.sin(CV.player.yaw);
+  const wx = CV.player.x + fx * 14 + rx * 5;
+  const wz = CV.player.z + fz * 14 + rz * 5;
+  CV.weaponPickups.push({ x: wx, z: wz, y: CV.heightAt(wx, wz),
+    type: 2, t: 0 });
+  CV.G.toastT = 0;
+  CV.render();
+  // staged DOM touch plates (canvas PNG cannot capture DOM buttons):
+  // chamfered polygons matching the CSS, bottom-right cluster + FX
+  const plate = (x, y, w, h, pts, label) => {
+    const inPoly = (px, py) => {
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = x + pts[i][0] * w, yi = y + pts[i][1] * h;
+        const xj = x + pts[j][0] * w, yj = y + pts[j][1] * h;
+        if ((yi > py) !== (yj > py) &&
+            px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    for (let py = y; py < y + h; py++) for (let px = x; px < x + w; px++) {
+      if (!inPoly(px, py)) continue;
+      const inner = px > x + 1 && px < x + w - 2 && py > y + 1 && py < y + h - 2;
+      CV.buf32[py * CV.W + px] = inner ? 0xFF08060A : 0xFF1C18C6;
+    }
+    const fontM = html.match(/var FONT=\{([\s\S]*?)\};/);
+    const FONT = fontM ? eval('({' + fontM[1] + '})') : {};
+    const tw = label.length * 4 - 1;
+    for (let i = 0; i < label.length; i++) {
+      const glyph = FONT[label[i]] || FONT[' '];
+      if (!glyph) continue;
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
+        if (glyph[r * 3 + c] !== '1') continue;
+        CV.buf32[(y + h / 2 - 2 + r) * CV.W +
+          Math.round(x + w / 2 - tw / 2) + i * 4 + c] = 0xFF60B0FF;
+      }
+    }
+  };
+  const bw = 34, bh = 34;
+  plate(CV.W - bw - 6, CV.H - bh - 8, bw, bh,
+    [[.24,0],[1,.06],[.94,1],[0,.9],[.02,.34]], 'FIRE');
+  plate(CV.W - bw * 2 - 14, CV.H - bh - 8, bw, bh,
+    [[.1,.04],[.88,0],[1,.78],[.76,1],[0,.92]], 'JUMP');
+  plate(CV.W - bw - 6, CV.H - bh * 2 - 16, bw, bh,
+    [[.28,0],[1,.18],[.84,1],[0,.76],[.08,.2]], 'DASH');
+  plate(CV.W - bw * 2 - 14, CV.H - bh * 2 - 16, bw, bh,
+    [[.14,0],[.96,.1],[1,.84],[.7,1],[0,.88],[.04,.28]], 'WEAP');
+}
+writePng('frame-pickup-pointer.png');
 // health shot: vial and orb staged ahead of spawn
 {
   const fx = Math.sin(CV.player.yaw), fz = -Math.cos(CV.player.yaw);

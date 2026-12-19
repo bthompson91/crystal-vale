@@ -82,9 +82,12 @@ Open `index.html`, or play the GitHub Pages build.
   Only a full 200 leaves pickups in place. The FOES counter beside
   KILLS in the HUD shows every living enemy, brutes, elites and
   minis, materialising spawns included.
-- Guns spawn in randomly, higher tiers rarer: a weapon pickup every
+- Guns spawn in randomly close to you (12-22m ring), higher tiers
+  rarer: a weapon pickup every
   45-75 seconds (max 2 unclaimed, gone after 60s) plus a 50% chance
-  on each shard. Weights: shotgun 34%, super shotgun 20%, chaingun
+  on each shard. A second bone-white HUD pointer under the shard
+  arrow points to the closest weapon or ammo pickup, labelled with
+  the gun or ammo pool and distance. Weights: shotgun 34%, super shotgun 20%, chaingun
   20%, rocket launcher 12%, plasma rifle 9%, soul cannon 5%.
   Picking one up auto-switches to the best gun you own with ammo;
   a dry gun falls to the next best. Manual switching (1-7, Q/E,
@@ -95,7 +98,7 @@ Open `index.html`, or play the GitHub Pages build.
   rockets splash 12 and hurt you point blank, cells feed plasma
   (1 per shot, 2 damage) and the soul cannon (40 per shot, slow
   charge, arcing damage to a whole pack, ignores shields).
-  Random ammo pickups spawn every 30-50 seconds (max 3, weighted
+  Random ammo pickups spawn close (10-20m ring) every 30-50 seconds (max 3, weighted
   bullets over shells over rockets over cells, biased to guns you
   own) and brutes drop ammo on kills. If every pool runs dry you
   fall back to fists (2 damage, short range) until ammo turns up,

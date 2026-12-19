@@ -458,6 +458,10 @@ function aliveBrutes(){
   enemies.forEach(function(e){if(e.alive)n++;});
   return n;
 }
+/* FOES counter: every living enemy, brutes, elites and minis,
+   materialising ones included from the moment they spawn.
+   Pending respawns and lightning-queued minis do not count. */
+function aliveEnemies(){return aliveBrutes();}
 function updateRespawns(dt){
   for(var i=pendingRespawns.length-1;i>=0;i--){
     pendingRespawns[i].t-=dt;
@@ -719,13 +723,13 @@ function rectDither(x,y,w,h,col,amt){
 
 /* ---------- game state ---------- */
 var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
-  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,toast:'',toastT:0,
+  reloadT:0,fireT:0,recoil:0,muzzle:0,hitmark:0,hurt:0,lavaAcc:0,overAcc:0,regenAcc:0,sinceHurt:99,toast:'',toastT:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
   blood:0,critFx:0,dashFx:0};
 var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
-  dashT:0,dashCool:0,dvx:0,dvz:0,dashWas:false};
+  dashT:0,dashCool:0,dashCharges:1,dvx:0,dvz:0,dashWas:false};
   /* lvx/lvz: jump launch velocity, decays in air and on landing.
      airJumps: double jumps used since leaving the ground (max 1).
      jumpWas: edge trigger, holding jump cannot fire the double. */
@@ -735,21 +739,24 @@ var keys={};
 var stickVec={x:0,y:0,active:false};
 var firing=false,jumpHeld=false,dashHeld=false;
 var dashBtnEl=document.getElementById('btnDash');
+function dashMax(){return G.got>=6?2:1;} /* double dash from shard 6 */
 function syncDashBtn(){
   if(!dashBtnEl||!dashBtnEl.classList)return;
-  if(player.dashCool>0)dashBtnEl.classList.add('cool');
+  if(player.dashCharges<=0)dashBtnEl.classList.add('cool');
   else dashBtnEl.classList.remove('cool');
+  /* touch button shows banked charges once double dash unlocks */
+  dashBtnEl.textContent=dashMax()>1?'DASH '+player.dashCharges:'DASH';
 }
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
   player.lvx=0;player.lvz=0;player.grounded=true;
   player.airJumps=0;player.jumpWas=false;
-  player.dashT=0;player.dashCool=0;player.dvx=0;player.dvz=0;
+  player.dashT=0;player.dashCool=0;player.dashCharges=1;player.dvx=0;player.dvz=0;
   player.dashWas=false;syncDashBtn();
   player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
-  G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.toast='';G.toastT=0;
+  G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.regenAcc=0;G.sinceHurt=99;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;G.blood=0;G.critFx=0;G.dashFx=0;
   crystals.forEach(function(c){c.taken=false;});
   enemies.length=ENEMY_SPOTS.length; /* drop shard-spawned brutes */
@@ -1315,7 +1322,7 @@ function fire(){
 function damagePlayer(n,quiet){
   if(G.mode!=='playing')return;
   if(!quiet&&player.dashT>0)return; /* dash i-frames, lava still burns */
-  G.health-=n;G.hurt=0.45;addHeat(0.18);
+  G.health-=n;G.hurt=0.45;G.sinceHurt=0;addHeat(0.18);
   G.blood=clamp(G.blood+n/38,0,1); /* blood screen splatter */
   if(!quiet)sfx('hurt');
   if(G.health<=0){G.health=0;G.mode='dead';sfx('lose');
@@ -2082,11 +2089,15 @@ function update(dt){
   if(G.hurt>0)G.hurt-=dt;
   if(G.invulnT>0)G.invulnT-=dt;
   if(player.dashT>0)player.dashT-=dt;
-  if(player.dashCool>0){
+  /* dash charges refill one at a time, 2.5s each, sequentially */
+  if(player.dashCharges<dashMax()){
     player.dashCool-=dt;
-    if(player.dashCool<=0){player.dashCool=0;sfx('dashReady');}
-    syncDashBtn();
-  }
+    if(player.dashCool<=0){
+      player.dashCharges++;
+      player.dashCool=player.dashCharges<dashMax()?2.5:0;
+      sfx('dashReady');syncDashBtn();
+    }
+  }else player.dashCool=0;
   if(G.toastT>0)G.toastT-=dt;
   G.recoil=Math.max(0,G.recoil-dt*7);
   if(G.reloadT>0){G.reloadT-=dt;if(G.reloadT<=0)G.ammo=G.mag;}
@@ -2142,19 +2153,21 @@ function update(dt){
     if(dbl){G.dashFx=Math.max(G.dashFx,0.75);
       spawnParticles(player.x,groundH+player.yOff+0.15,player.z,14,10,4);}
   }
-  /* dash: one charge, 0.22s at 30 u/s (about 2.7x run), refresh
-     2.5s from activation. Direction is move input, else facing.
-     Ground and air, gravity softened while air dashing, brief
-     i-frames via damagePlayer. Shift or DASH button, edge fired. */
+  /* dash: one charge, two banked from shard 6, 0.22s at 30 u/s
+     (about 2.7x run), each charge refreshes 2.5s sequentially.
+     Direction is move input, else facing. Ground and air, gravity
+     softened while air dashing, brief i-frames via damagePlayer.
+     Shift or DASH button, edge fired. */
   var dashIn=!!(keys['shift']||dashHeld);
   var dashPressed=dashIn&&!player.dashWas;
   player.dashWas=dashIn;
-  if(dashPressed&&player.dashCool<=0&&player.dashT<=0){
+  if(dashPressed&&player.dashCharges>0&&player.dashT<=0){
     var ddx=fx*fwd+rx*str,ddz=fz*fwd+rz*str;
     var ddl=Math.sqrt(ddx*ddx+ddz*ddz);
     if(ddl<0.05){ddx=fx;ddz=fz;ddl=1;}
     player.dvx=ddx/ddl*30;player.dvz=ddz/ddl*30;
-    player.dashT=0.22;player.dashCool=2.5;
+    player.dashT=0.22;player.dashCharges--;
+    if(player.dashCool<=0)player.dashCool=2.5;
     G.invulnT=Math.max(G.invulnT,0.25);
     G.recoil=Math.max(G.recoil,0.6); /* gun dip */
     sfx('dash');syncDashBtn();
@@ -2194,13 +2207,23 @@ function update(dt){
       G.lavaAcc-=1;damagePlayer(1,true);sfx('lava');
     }
   }else G.lavaAcc=0;
-  /* overheal trickles back to 100 at 6 HP per second, 1 HP ticks
-     like lava but not hurting: no flash, no sound, stops at 100 */
+  /* health drifts back to 100 at 6 HP per second either way,
+     1 HP ticks, no flash, no sound: overheal decays down to 100,
+     wounds regenerate up to 100 after 2s without taking damage
+     (lava ticks count as damage, so no regen while burning) */
+  G.sinceHurt+=dt;
   if(G.health>100){
     G.overAcc+=dt*6;
     while(G.overAcc>=1&&G.health>100){G.overAcc-=1;G.health--;}
     if(G.health<=100)G.overAcc=0;
-  }else G.overAcc=0;
+    G.regenAcc=0;
+  }else if(G.health<100&&G.health>0&&G.sinceHurt>2){
+    /* only the part of the frame past the 2s delay regenerates */
+    G.regenAcc+=Math.min(dt,G.sinceHurt-2)*6;
+    while(G.regenAcc>=1&&G.health<100){G.regenAcc-=1;G.health++;}
+    if(G.health>=100)G.regenAcc=0;
+    G.overAcc=0;
+  }else{G.overAcc=0;if(G.sinceHurt<=2)G.regenAcc=0;}
   if(firing)fire();
   /* crystals */
   crystals.forEach(function(c){
@@ -2218,6 +2241,10 @@ function update(dt){
       if(G.got>=10){
         G.mode='won';sfx('win');syncNewValleyBtn();
         if(document.exitPointerLock)document.exitPointerLock();
+      }else if(G.got===6){
+        player.dashCharges=Math.min(2,player.dashCharges+1);
+        syncDashBtn();
+        showToast('DOUBLE DASH UNLOCKED');
       }else showToast('THE VALLEY ANSWERS - '+(G.got+1)+' BRUTES');
     }
   });
@@ -2652,8 +2679,9 @@ function computeLayouts(){
   var fxW=Math.ceil(52*W/Math.max(1,VIEW_W));
   var fxH=Math.ceil(50*H/Math.max(1,VIEW_H));
   var hpW=textW('HP',s),healthW=textW('100',s),timerW=textW('00:00',s);
-  var countW=textW('0/10',s),killsW=textW('KILLS 00',s);
-  var L={compact:compact,s:s,barH:barH,boxes:boxes};
+  var ks=(!compact&&W<360)?1:s; /* kills/foes shrink to fit row */
+  var countW=textW('0/10',s),killsW=textW('KILLS 00',ks),foesW=textW('FOES 00',ks);
+  var L={compact:compact,s:s,ks:ks,barH:barH,boxes:boxes};
   if(compact){
     /* two rows: HP + timer, then shards + kills */
     L.hpX=5;L.hpY=3;
@@ -2663,9 +2691,10 @@ function computeLayouts(){
     L.timerX=W-5-fxW;L.timerY=3;
     L.shardX=5;L.shardY=12;L.countX=5+10+3;L.countY=14;
     L.killsX=L.countX+countW+10;L.killsY=14;
+    L.foesX=L.killsX+killsW+8;L.foesY=14;
   }else{
     var barW=Math.round(clamp(W*0.17,44,80));
-    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+timerW+5+fxW;
+    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+foesW+10+timerW+5+fxW;
     if(need>W)barW=Math.max(30,barW-(need-W));
     L.hpX=5;L.hpY=3;
     L.barX=5+hpW+4;L.barW=barW;
@@ -2673,6 +2702,7 @@ function computeLayouts(){
     L.shardX=L.healthX+healthW+12;L.shardY=1;
     L.countX=L.shardX+10+3;L.countY=3;
     L.killsX=L.countX+countW+12;L.killsY=3;
+    L.foesX=L.killsX+killsW+10;L.foesY=ks<s?5:3;L.killsY=ks<s?5:3;
     L.timerX=W-5-fxW;L.timerY=3;
   }
   layBox(boxes,'topbar',0,0,W,barH);
@@ -2684,7 +2714,8 @@ function computeLayouts(){
     Math.ceil(44*W/Math.max(1,VIEW_W)),fxH);
   layBox(boxes,'shard',L.shardX,L.shardY,10,13);
   layBox(boxes,'shardcount',L.countX,L.countY,countW,5*s);
-  layBox(boxes,'kills',L.killsX,L.killsY,killsW,5*s);
+  layBox(boxes,'kills',L.killsX,L.killsY,killsW,5*ks);
+  layBox(boxes,'foes',L.foesX,L.foesY,foesW,5*ks);
   /* ammo top right, clear of the touch buttons at the bottom */
   var ammoW=textW('RELOAD',s)+12,ammoH=5*s+7;
   L.ammo=layBox(boxes,'ammo',W-ammoW,Math.max(barH+1,fxH+1),ammoW,ammoH);
@@ -2735,14 +2766,14 @@ function computeLayouts(){
     'SPACE JUMP X2 - SHIFT DASH',
     'R RELOAD - M MUTE',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
-    'ELITES FROM SHARD 2 - N NEW VALLEY'];
+    'REGEN 6HP/S - DOUBLE DASH SHARD 6'];
   if(textW(controls[0],1)>panelW-12)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
       'SHIFT DASH - R RELOAD','M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
-      'ELITES FROM SHARD 2','N NEW VALLEY'];
+      'REGEN - DOUBLE DASH AT 6','N NEW VALLEY'];
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
-      'ELITES FROM SHARD 2 - N NEW VALLEY'];
+      'REGEN AFTER 2S - DOUBLE DASH SHARD 6'];
   var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
   var gap=H>260?10:((short||med)?4:6);
   var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
@@ -2879,7 +2910,8 @@ function drawViewmodelAndHud(){
     G.health>100?14:3);
   drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,1);
   drawText(L.countX,L.countY,G.got+'/10',s,3);
-  drawText(L.killsX,L.killsY,'KILLS '+G.kills,s,3);
+  drawText(L.killsX,L.killsY,'KILLS '+G.kills,L.ks,3);
+  drawText(L.foesX,L.foesY,'FOES '+aliveEnemies(),L.ks,1);
   drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
   /* ammo top right, clear of touch buttons */
   var ammoTxt=G.reloadT>0?'RELOAD':(G.ammo+'/'+G.mag);
@@ -2887,12 +2919,19 @@ function drawViewmodelAndHud(){
   rect(L.ammo.x,L.ammo.y+L.ammo.h-1,L.ammo.w,1,1);
   drawText(W-6,L.ammo.y+3,ammoTxt,s,
     G.ammo<=3&&G.reloadT<=0?1:14,'r');
-  /* dash refresh: label + bar, bright when ready */
-  drawText(L.dashX,L.dashY,'DASH',1,player.dashCool>0?13:15);
-  rect(L.dashX+18,L.dashY+1,32,4,9);
-  var dashFrac=player.dashCool>0?1-player.dashCool/2.5:1;
-  rect(L.dashX+18,L.dashY+1,Math.round(32*dashFrac),4,
-    player.dashCool>0?2:15);
+  /* dash refresh: label + bar, bright when a charge is ready.
+     Two segments once double dash unlocks at shard 6. */
+  drawText(L.dashX,L.dashY,'DASH',1,player.dashCharges>0?15:13);
+  var dMax=dashMax(),segW=dMax>1?15:32;
+  for(var di=0;di<dMax;di++){
+    var segX=L.dashX+18+di*(segW+2);
+    rect(segX,L.dashY+1,segW,4,9);
+    var segFrac=player.dashCharges>di?1:
+      (player.dashCharges===di&&player.dashCool>0?
+        1-player.dashCool/2.5:0);
+    if(segFrac>0)rect(segX,L.dashY+1,Math.round(segW*segFrac),4,
+      player.dashCharges>di?15:2);
+  }
   if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
   drawShardArrow(L);
   if(G.toastT>0&&G.mode==='playing'){
@@ -3542,6 +3581,7 @@ window.CrystalVale={
   escalation:function(){return {tier:G.got,hpBonus:escHpBonus(),
     speedMul:escSpeedMul(),coolMul:escCoolMul()};},
   applyEscalation:applyEscalation,aliveElites:aliveElites,
+  aliveEnemies:aliveEnemies,dashMax:dashMax,
   setEliteRoll:function(fn){eliteRollFn=fn;},
   setEliteType:function(fn){eliteTypeFn=fn;},
   rollCrit:rollCrit,setCritRoll:function(fn){critRollFn=fn;},

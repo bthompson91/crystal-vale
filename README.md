@@ -27,8 +27,11 @@ Open `index.html`, or play the GitHub Pages build.
   again. Wide lava crossings are jumpable.
 - Dash (Shift or the DASH button) bursts you in your move direction,
   or facing if standing still, on the ground or in the air. One
-  charge, refreshes in 2.5 seconds; the HUD bar and the button show
-  when it is back. You are briefly untouchable mid-dash. Tree trunks are solid:
+  charge, refreshing in 2.5 seconds; from shard 6 onwards double
+  dash unlocks and you bank two charges, refilling one at a time
+  every 2.5 seconds. The HUD bar shows one segment per charge and
+  the touch button shows the banked count. You are briefly
+  untouchable mid-dash. Tree trunks are solid:
   you slide around them, brutes do too, and they block fireballs,
   so trees are cover.
 - Wading through lava slows you down and burns 3 HP per second. Steep slopes slow or block you.
@@ -66,9 +69,13 @@ Open `index.html`, or play the GitHub Pages build.
   worth +6 HP, gone after 20 seconds (splitters drop none, their
   minis do). Four health vials (+25 HP) sit in each valley and
   respawn 60 seconds after pickup. Each blood shard also heals
-  +20 HP. Healing can overheal past 100, up to 200. Overheal
-  trickles back down to 100 at 6 HP per second; it does not hurt,
-  it just fades. Only a full 200 leaves pickups in place. The gun
+  +20 HP. Healing can overheal past 100, up to 200. Health drifts
+  back to 100 at 6 HP per second either way: overheal trickles
+  down to 100, and wounds regenerate up to 100 once you have gone
+  2 seconds without taking damage (lava ticks reset that delay).
+  Only a full 200 leaves pickups in place. The FOES counter beside
+  KILLS in the HUD shows every living enemy, brutes, elites and
+  minis, materialising spawns included. The gun
   holds 8 rounds and reloads slowly (1.4s), so reload timing
   matters. Reserve ammo is infinite.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
@@ -154,4 +161,4 @@ checks from 9:19.5 to 32:9, resize state survival, and billboard
 flicker regressions), and rendered
 frames in `screenshots/`, including tall and ultrawide views.
 
-Latest: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.
+Latest: FOES enemy counter beside KILLS, health regenerates 6 HP/s under 100 after 2s without damage (same rate overheal decays), double dash unlocks at shard 6 with two banked charges refilling sequentially. Before that: four new shader packs (depth fog and god rays, blood screen, film grain, dash speed lines). Before that: renamed Shards of Sheol; adaptive procedural soundtrack and layered SFX overhaul; FX button beside the timer. Before that: 10 shards, per-shard escalation, elite brutes, scarce health and ammo, crit fireballs.

@@ -248,7 +248,7 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
   ok(boxesInside(lay.menu.boxes, v.W, v.H), name + ' menu boxes inside frame');
   ok(boxesInside([lay.gun], v.W, v.H), name + ' gun inside frame');
   const key = lay.hud.boxes.filter(b =>
-    ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills',
+    ['hp', 'hpbar', 'health', 'timer', 'shard', 'shardcount', 'kills', 'foes',
      'ammo', 'toast', 'shardarrow', 'fx'].includes(b.label));
   let clash = '';
   for (let i = 0; i < key.length; i++)
@@ -2018,6 +2018,146 @@ function bootFresh(storageData, glMode, search) {
 }
 
 
+
+// 2i. foes counter, health regen, double dash from shard 6
+{
+  CV.setLightningRoll(() => 0.9);
+  CV.newValley(1337);
+  CV.start();
+  ok(CV.aliveEnemies() === 10, 'foes counter starts at 10 home brutes');
+  CV.spawnShardBrutes(0); /* 1 materialising brute */
+  ok(CV.aliveEnemies() === 11 &&
+     CV.enemies[CV.enemies.length - 1].state === 'materialise',
+     'foes counts materialising spawn at once');
+  CV.enemies[0].alive = false;
+  ok(CV.aliveEnemies() === 10, 'foes drops on death');
+  const mini = CV.spawnMiniBrute();
+  ok(mini && CV.aliveEnemies() === 11, 'foes counts lightning mini');
+  CV.lightningKillMini();
+  ok(CV.aliveEnemies() === 10, 'foes drops on lightning kill');
+  // splitter burst: net +1 foe (one dies, two minis)
+  aiReset();
+  {
+    const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 8);
+    e.elite = 'splitter'; e.hp = 1; e.shard = false;
+    const foes0 = CV.aliveEnemies();
+    CV.setYaw(0);
+    CV.update(0.2); CV.fire();
+    ok(CV.aliveEnemies() === foes0 + 1,
+       'foes net +1 on splitter burst (' + foes0 + ' to ' +
+       CV.aliveEnemies() + ')');
+    e.elite = '';
+  }
+  ok(html.includes("'FOES '+aliveEnemies()") &&
+     html.includes("'DASH '+player.dashCharges"),
+     'HUD foes label and dash button charges in source');
+
+  // health regen: 6 HP/s under 100 after 2s safe, same rate as
+  // overheal decay over 100
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.G.health = 50; CV.G.sinceHurt = 99; CV.G.regenAcc = 0; CV.G.hurt = 0;
+  CV.update(1);
+  ok(CV.G.health === 56, 'regen 50 to 56 in 1s (health ' +
+     CV.G.health + ')');
+  ok(CV.G.hurt === 0, 'regen is not hurting, no flash');
+  CV.G.health = 98;
+  CV.update(1);
+  ok(CV.G.health === 100 && CV.G.regenAcc === 0,
+     'regen stops at 100');
+  // damage resets the 2s delay
+  CV.damagePlayer(9);
+  ok(CV.G.health === 91 && CV.G.sinceHurt === 0, 'damage resets regen delay');
+  CV.G.hurt = 0;
+  CV.update(1); CV.update(1);
+  ok(CV.G.health === 91, 'no regen inside 2s delay (health ' +
+     CV.G.health + ')');
+  CV.update(1);
+  ok(CV.G.health === 97, 'regen resumes after delay, 91 to 97 (health ' +
+     CV.G.health + ')');
+  // lava ticks count as damage: no regen while burning
+  let lavaSpot = null;
+  for (let z = 20; z < 236 && !lavaSpot; z += 2)
+    for (let x = 20; x < 236; x += 2)
+      if (CV.heightAt(x, z) < 1.0) { lavaSpot = { x, z }; break; }
+  CV.teleport(lavaSpot.x, lavaSpot.z);
+  CV.player.yOff = 0; CV.player.grounded = true;
+  CV.G.health = 50; CV.G.sinceHurt = 99; CV.G.lavaAcc = 0;
+  CV.update(1);
+  ok(CV.G.health === 47, 'lava burns 3 and blocks regen (health ' +
+     CV.G.health + ')');
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  // overheal side unchanged
+  CV.G.health = 137; CV.G.overAcc = 0;
+  CV.update(1);
+  ok(CV.G.health === 131, 'overheal still decays 137 to 131 in 1s');
+
+  // double dash: single charge before shard 6
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.G.got = 5;
+  ok(CV.dashMax() === 1 && CV.player.dashCharges === 1,
+     'shard 5: one dash charge');
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashCharges === 0 && CV.player.dashT > 0,
+     'shard 5 dash spends the only charge');
+  for (let i = 0; i < 14; i++) CV.update(1 / 60);
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashT <= 0, 'shard 5 second dash blocked, no charge');
+  for (let i = 0; i < 160; i++) CV.update(1 / 60);
+  ok(CV.player.dashCharges === 1 && CV.player.dashCool === 0,
+     'single charge refreshed after 2.5s');
+
+  // collecting shard 6 unlocks double dash with toast + bonus charge
+  CV.start();
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.G.got = 5;
+  CV.crystals.slice(0, 5).forEach(c => { c.taken = true; });
+  CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
+  CV.update(1 / 60);
+  ok(CV.G.got === 6 && CV.dashMax() === 2 &&
+     CV.player.dashCharges === 2 &&
+     CV.G.toast === 'DOUBLE DASH UNLOCKED',
+     'shard 6 unlocks double dash, toast shown, 2 charges banked');
+  ok(CV.aliveEnemies() === 7, 'foes shows 7 shard-6 spawns');
+  // double dash distance: two bursts back to back
+  CV.enemies.forEach(e => { e.alive = false; });
+  CV.teleport(CV.spawn.x, CV.spawn.z);
+  CV.player.lvx = 0; CV.player.lvz = 0;
+  const ddX = CV.player.x, ddZ = CV.player.z;
+  const ddFx = Math.sin(CV.player.yaw), ddFz = -Math.cos(CV.player.yaw);
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  for (let i = 0; i < 14; i++) CV.update(1 / 60);
+  ok(CV.player.dashCharges === 1, 'first of double dash leaves 1 charge');
+  CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
+  ok(CV.player.dashT > 0 && CV.player.dashCharges === 0,
+     'second dash fires from banked charge');
+  for (let i = 0; i < 14; i++) CV.update(1 / 60);
+  const ddDisp = (CV.player.x - ddX) * ddFx + (CV.player.z - ddZ) * ddFz;
+  ok(ddDisp > 10, 'double dash covers about twice one dash (' +
+     ddDisp.toFixed(2) + 'u)');
+  // sequential recharge: one charge per 2.5s, not both at once
+  for (let i = 0; i < 150; i++) CV.update(1 / 60);
+  ok(CV.player.dashCharges === 1,
+     'charges refill sequentially, 1 back after 2.5s');
+  for (let i = 0; i < 150; i++) CV.update(1 / 60);
+  ok(CV.player.dashCharges === 2 && CV.player.dashCool === 0,
+     'second charge back after another 2.5s');
+  // HUD layout carries foes box clear of kills/timer at phone size
+  CV.setViewport(393, 852);
+  const hudBoxes = CV.layout().hud.boxes;
+  const foesBox = hudBoxes.find(b => b.label === 'foes');
+  const killsBox = hudBoxes.find(b => b.label === 'kills');
+  ok(foesBox && killsBox && foesBox.x >= killsBox.x + killsBox.w &&
+     foesBox.x + foesBox.w <= CV.W,
+     'foes box beside kills, inside portrait frame');
+  CV.setViewport(1280, 720);
+  CV.render();
+  ok(true, 'render with foes counter and dash segments runs');
+}
+
 // 3. screenshot PNGs (gameplay view from spawn, a few steps in)
 function spawnView() {
   CV.start();
@@ -2148,6 +2288,11 @@ CV.teleport(CV.crystals[5].x, CV.crystals[5].z);
 CV.update(1 / 60);
 CV.render();
 writePng('frame-spawn.png');
+// foes shot: shard 6 HUD, FOES counter beside KILLS, two dash segments
+CV.player.dashCharges = 1; CV.player.dashCool = 1.25;
+CV.G.health = 86;
+CV.render();
+writePng('frame-foes.png');
 
 // AI shot: brute windup glow + fireball in flight
 CV.setViewport(1280, 720);

@@ -1683,23 +1683,11 @@ function throwFireballs(e){
   var sniper=kind==='sniper';
   var mortar=kind==='mortar';
   var speed=(sniper?26:20)*(e.speedMul||1); /* projectile speed scales with mutation */
-  /* from shard 3 brutes lead their shots: aim where you are
-     strafing to, near-intercept lead (1.1x naive travel, about 92% of true intercept) with spread, direction change dodges */
-  if(G.got>=3&&!mortar){
-    var travel=dist/Math.max(1,speed);
-    tx+=(player.vx||0)*travel*1.1;
-    tz+=(player.vz||0)*travel*1.1;
-    dx=tx-sx;dz=tz-sz;dist=Math.sqrt(dx*dx+dz*dz);
-  }
+  /* aim at where the player is at throw time, never where they
+     will be: no leading at any shard tier, strafing dodges */
   if(mortar){
     /* ballistic arc over cover to where you stand, marker shows
        the landing spot, splash 8 in radius 3.2, moving dodges */
-    if(G.got>=3){
-      var mTravel=clamp(dist/18,0.9,1.8);
-      tx+=(player.vx||0)*mTravel*0.55;
-      tz+=(player.vz||0)*mTravel*0.55;
-      dx=tx-sx;dz=tz-sz;dist=Math.sqrt(dx*dx+dz*dz);
-    }
     var T=clamp(dist/18,0.9,1.8),grav=18;
     var fb=spawnFireball(sx,sy,sz,dx/T,
       (ty-sy)/T+0.5*grav*T,dz/T,false,e.speedMul||1);
@@ -1711,7 +1699,6 @@ function throwFireballs(e){
     return;
   }
   var baseAng=Math.atan2(dx,-dz);
-  if(G.got>=3)baseAng+=(rng()-0.5)*0.03; /* lead spread */
   var angles=fan?[-0.15,0,0.15]:[0];
   for(var i=0;i<angles.length;i++){
     var ang=baseAng+angles[i];
@@ -2077,7 +2064,6 @@ function update(dt){
   G.critFx=Math.max(0,G.critFx-dt*1.8);
   G.dashFx=Math.max(player.dashT>0?player.dashT/0.22:0,
     G.dashFx-dt*2.6);
-  var prevPX=player.x,prevPZ=player.z;
   updateLightning(dt);
   if(G.shock<2)G.shock+=dt;
   if(G.mode==='menu'){G.menuYaw+=dt*0.14;updateParticles(dt);return;}
@@ -2248,8 +2234,6 @@ function update(dt){
       }else showToast('THE VALLEY ANSWERS - '+(G.got+1)+' BRUTES');
     }
   });
-  if(dt>0){player.vx=(player.x-prevPX)/dt;
-    player.vz=(player.z-prevPZ)/dt;} /* for lead shots */
   updateHealth(dt);
   updateRespawns(dt);
   updateEnemies(dt,heightAt(player.x,player.z)+1.7+player.yOff);

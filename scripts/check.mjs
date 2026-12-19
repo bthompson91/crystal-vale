@@ -1753,37 +1753,36 @@ function bootFresh(storageData, glMode, search) {
   ok(ring.length === 7 && Math.max(...ringD) <= 22.5,
      'shard 6 spawn ring tightened, max ' +
      Math.max(...ringD).toFixed(1) + 'u');
-  // lead shots from shard 3: constant strafe gets hit
+  // no leading at any tier: aim is where the player is, so a
+  // constant strafe dodges even at shard 6
   const treeHome = CV.trees.map(t => [t.x, t.z]);
   CV.trees.forEach(t => { t.x = 8; t.z = 248; }); /* clear lane */
   aiReset();
-  CV.G.got = 3;
+  CV.G.got = 6;
   {
     const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
     e.speedMul = 1; e.throwKind = 'normal'; e.throwCount = 0;
-    CV.setYaw(0); /* D strafes +x, matching vx */
-    CV.player.vx = 11; CV.player.vz = 0;
+    CV.setYaw(0); /* D strafes +x */
     CV.throwFireballs(e);
     CV.keys['d'] = true;
     for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
     CV.keys['d'] = false;
-    ok(CV.G.health === 91,
-       'lead shot hits constant strafe after shard 3 (health ' +
+    ok(CV.G.health === 100,
+       'constant strafe dodges at shard 6, no lead (health ' +
        CV.G.health + ')');
   }
-  // direction change after the throw dodges the lead shot
+  // stationary player still gets hit at shard 6
   aiReset();
-  CV.G.got = 3;
+  CV.G.got = 6;
   {
     const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 14);
     e.speedMul = 1; e.throwKind = 'normal'; e.throwCount = 0;
-    CV.setYaw(0); /* D strafes +x, matching vx */
-    CV.player.vx = 11; CV.player.vz = 0;
+    CV.setYaw(0);
     CV.throwFireballs(e);
-    CV.keys['a'] = true;
     for (let i = 0; i < 90 && CV.fireballs.length; i++) CV.update(1 / 60);
-    CV.keys['a'] = false;
-    ok(CV.G.health === 100, 'direction change dodges lead shot');
+    ok(CV.G.health === 91,
+       'stationary player hit at shard 6 (health ' +
+       CV.G.health + ')');
   }
   CV.G.got = 0;
   CV.trees.forEach((t, i) => { t.x = treeHome[i][0]; t.z = treeHome[i][1]; });
@@ -1828,8 +1827,10 @@ function bootFresh(storageData, glMode, search) {
        'splitter bursts into 2 minis, no orb');
     e.elite = '';
   }
-  // mortar arcs over a tree, splash hits stationary, misses moved
+  // mortar arcs over a tree, splash hits stationary, misses moved;
+  // marker targets player position at throw time, no lead at shard 6
   aiReset();
+  CV.G.got = 6;
   {
     const e = placeBrute(CV.enemies[0], arenaSpot.x, arenaSpot.z - 20);
     e.elite = 'mortar'; e.throwKind = 'mortar'; e.speedMul = 1;

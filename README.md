@@ -43,8 +43,8 @@ Open `index.html`, or play the GitHub Pages build.
   materialise glowing for half a second, then hunt you. Each shard
   also scales every brute: HP 3 rising to 6 by shard 6, speed +4%
   per shard capped at +25%, throw cooldown -5% per shard capped
-  at -30%. From shard 3 brutes lead their shots, aiming where you
-  are strafing to, so change direction or dash. From shard 2,
+  at -30%. Brutes always aim at where you are when they throw,
+  never where you will be, so keep strafing. From shard 2,
   about 1 in 4 spawned brutes is an elite: shield brutes block
   frontal shots (flank them), splitters burst into two mini-brutes
   on death, and mortar brutes lob arcing fireballs over tree cover
@@ -81,8 +81,8 @@ Open `index.html`, or play the GitHub Pages build.
 - Brutes patrol near their shard, chase on sight or gunfire, and throw
   imp-style fireballs at mid range: claw glow windup, then a glowing
   orb for 9 damage with a 25% crit chance for 18 (CRIT toast,
-  bigger flash). Before shard 3 they aim at where you stand, so
-  keep strafing; after that they lead you, so change direction. Fans of three and
+  bigger flash). They aim at where you stand when they throw, so
+  keep strafing. Fans of three and
   faster sniper shots mix in at long range (20% of throws past 18m,
   longer windup), up to four throwers at once, but every
   throw is telegraphed, nothing homes, and terrain blocks fireballs,

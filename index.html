@@ -96,6 +96,12 @@
     <input type="range" id="setPadSens" min="0.4" max="2" step="0.1" value="1"></label>
   <label class="setRow"><span>Controller deadzone<small>Stick drift guard</small></span>
     <input type="range" id="setPadDead" min="0.05" max="0.4" step="0.01" value="0.18"></label>
+  <label class="setRow"><input type="checkbox" id="setInvertPad" checked>
+    <span>Invert right stick<small>Pull back to look up</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setInvertTouch" checked>
+    <span>Invert touch look<small>Drag down to look up</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setInvertMouse">
+    <span>Invert mouse look<small>Mouse down to look up</small></span></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
   <button id="settingsClose" type="button">CLOSE</button>
 </div>
@@ -948,7 +954,7 @@ var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
   blood:0,critFx:0,dashFx:0,speedBoostT:0,slowT:0,slowMul:1,slowMax:0.8,lockLeft:0,lockTotal:0,bounceT:0,bounceCool:0,hitstop:0,gloryInvulnT:0};
-var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,pitch:0,lookIdle:9,
+var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,pitch:0,lookIdle:9,pitchSrc:'pad',
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dashCharges:1,dvx:0,dvz:0,dashWas:false,padAir:false};
   /* lvx/lvz: jump launch velocity, decays in air and on landing.
@@ -1062,12 +1068,22 @@ function syncDashBtn(){
   dashBtnEl.textContent=dashMax()>1?'DASH '+player.dashCharges:'DASH';
 }
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
-/* look pitch: 30 degrees up or down max, smooth recentre to
-   level after 0.6s with no look input (mouse, touch, stick) */
-var PITCH_MAX=Math.PI/6;
-function applyLook(dx,dy,sx,sy){
+/* look pitch: stick and touch cap 10 degrees up or down and
+   recentre fast as soon as up/down input stops. Mouse is the
+   exception: near-unlimited pitch, 85 degree clamp, no
+   recentre. */
+var PITCH_MAX=Math.PI/18,MOUSE_PITCH_MAX=85*Math.PI/180;
+function applyLook(dx,dy,sx,sy,src){
+  /* invert look per input, independent: right stick and touch
+     default inverted, mouse default normal */
+  if(typeof SET!=='undefined'&&
+     ((src==='pad'&&SET.invertPad)||
+      (src==='touch'&&SET.invertTouch)||
+      (src==='mouse'&&SET.invertMouse)))dy=-dy;
   player.yawRaw+=dx*sx;
-  if(dy)player.pitch=clamp(player.pitch-dy*(sy||sx),-PITCH_MAX,PITCH_MAX);
+  if(dy){var lim=src==='mouse'?MOUSE_PITCH_MAX:PITCH_MAX;
+    player.pitch=clamp(player.pitch-dy*(sy||sx),-lim,lim);
+    player.pitchSrc=src||'pad';}
   if(dx||dy)player.lookIdle=0;
 }
 function horizonY(){
@@ -3536,8 +3552,12 @@ function update(dt){
   if(keys['arrowleft'])player.yawRaw-=dt*2.4;
   if(keys['arrowright'])player.yawRaw+=dt*2.4;
   player.lookIdle+=dt;
-  if(player.lookIdle>0.6&&player.pitch!==0){
-    player.pitch*=Math.exp(-2.2*dt);
+  /* stick/touch: recentre ASAP once up/down input stops,
+     one frame grace so holding the stick does not fight it.
+     Mouse pitch never recentres. */
+  if(player.pitchSrc!=='mouse'&&player.lookIdle>0.02&&
+     player.pitch!==0){
+    player.pitch*=Math.exp(-8*dt);
     if(Math.abs(player.pitch)<0.001)player.pitch=0;
   }
   player.yaw=snappedYaw();
@@ -4873,7 +4893,8 @@ function drawMenu(){
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
 var SET={post:true,living:true,portal:true,fog:true,blood:true,
-  film:true,dashfx:true,music:true,padSens:1,padDead:0.18};
+  film:true,dashfx:true,music:true,padSens:1,padDead:0.18,
+  invertPad:true,invertTouch:true,invertMouse:false};
 var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
 var gl=null,glProg=null,glTex=null,glDepthTex=null,glUni={},glState='off',glShown=false;
@@ -4886,7 +4907,10 @@ var setEls={post:document.getElementById('setPost'),
   dashfx:document.getElementById('setDashFx'),
   music:document.getElementById('setMusic'),
   padSens:document.getElementById('setPadSens'),
-  padDead:document.getElementById('setPadDead')};
+  padDead:document.getElementById('setPadDead'),
+  invertPad:document.getElementById('setInvertPad'),
+  invertTouch:document.getElementById('setInvertTouch'),
+  invertMouse:document.getElementById('setInvertMouse')};
 var padNoteEl=document.getElementById('padNote');
 var panelEl=document.getElementById('settingsPanel');
 var noteEl=document.getElementById('shaderNote');
@@ -4914,6 +4938,9 @@ function loadSettings(){
         SET.padSens=clamp(parsed.padSens,0.4,2);
       if(typeof parsed.padDead==='number')
         SET.padDead=clamp(parsed.padDead,0.05,0.4);
+      SET.invertPad=parsed.invertPad!==false;
+      SET.invertTouch=parsed.invertTouch!==false;
+      SET.invertMouse=parsed.invertMouse===true;
     }
   }catch(e){}
 }
@@ -4929,6 +4956,8 @@ function syncSettingsUI(){
     if(setEls[k]){setEls[k].checked=SET[k];
       setEls[k].disabled=unavailable&&k!=='music';}
   });
+  ['invertPad','invertTouch','invertMouse'].forEach(function(k){
+    if(setEls[k])setEls[k].checked=SET[k];});
   if(setEls.padSens)setEls.padSens.value=SET.padSens;
   if(setEls.padDead)setEls.padDead.value=SET.padDead;
   if(padNoteEl)padNoteEl.textContent=(typeof PAD!=='undefined'&&PAD.connected)?
@@ -4947,7 +4976,7 @@ function setSetting(key,val){
   else SET[key]=!!val;
   saveSettings();
   sfx('ui');
-  if(key!=='music'&&anyShaderOn())initGL();
+  if(['post','living','portal','fog','blood','film','dashfx'].indexOf(key)>=0&&anyShaderOn())initGL();
   if(key==='music'&&AU.musicBus)
     AU.musicBus.gain.value=SET.music?0.42*AU.duck:0;
   syncSettingsUI();
@@ -5257,6 +5286,11 @@ function presentFrame(){
     setSetting(key,!!setEls[key].checked);
   });
 });
+['invertPad','invertTouch','invertMouse'].forEach(function(key){
+  if(setEls[key])setEls[key].addEventListener('change',function(){
+    setSetting(key,!!setEls[key].checked);
+  });
+});
 ['padSens','padDead'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('input',function(){
     setSetting(key,+setEls[key].value);
@@ -5345,7 +5379,7 @@ function pollGamepad(dt,fake){
     PAD.fire=false;PAD.jump=false;PAD.dash=false;
     PAD.moveX=PAD.moveY=0;return true;
   }
-  if(lx||ly)applyLook(lx*dt*2.6*SET.padSens,ly*dt*2.6*SET.padSens,1,0.75);
+  if(lx||ly)applyLook(lx*dt*2.6*SET.padSens,ly*dt*2.6*SET.padSens,1,0.75,'pad');
   if(eRT){firing=true;fire();}
   if(rt)firing=true;
   else if(PAD.fire)firing=false;
@@ -5420,9 +5454,9 @@ window.addEventListener('wheel',function(ev){
 window.addEventListener('mousemove',function(ev){
   if(G.mode!=='playing')return;
   if(document.pointerLockElement===canvas){
-    applyLook(ev.movementX,ev.movementY,0.0021);
+    applyLook(ev.movementX,ev.movementY,0.0021,0,'mouse');
   }else if(ev.buttons&2){
-    applyLook(ev.movementX,ev.movementY,0.004);
+    applyLook(ev.movementX,ev.movementY,0.004,0,'mouse');
   }
 });
 canvas.addEventListener('contextmenu',function(ev){ev.preventDefault();});
@@ -5465,7 +5499,7 @@ canvas.addEventListener('touchmove',function(ev){
       stickVec.x=dx/42;stickVec.y=dy/42;
       setStickVisual(stickOx,stickOy,dx*0.7,dy*0.7,true);
     }else if(t.identifier===lookId){
-      applyLook(t.clientX-lookLx,t.clientY-lookLy,0.006);
+      applyLook(t.clientX-lookLx,t.clientY-lookLy,0.006,0,'touch');
       lookLx=t.clientX;lookLy=t.clientY;
     }
   }
@@ -5632,7 +5666,7 @@ window.CrystalVale={
   layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
   touchPlates:touchPlates,settingsHit:settingsHit,newValleyHit:newValleyHit,
   pad:PAD,pollGamepad:pollGamepad,padDead:padDead,applyLook:applyLook,
-  pitchMax:PITCH_MAX,horizonY:horizonY,pshotTarget:pshotTarget,
+  pitchMax:PITCH_MAX,mousePitchMax:MOUSE_PITCH_MAX,horizonY:horizonY,pshotTarget:pshotTarget,
   spawnPshot:spawnPshot,
   announce:announce,voiceKeyFor:voiceKeyFor,sfxClips:Object.keys(SFX_CLIPS),placeholderClips:Object.keys(PLACEHOLDER_CLIPS),
   voiceClips:function(){return Object.keys(VOICE_CLIPS);},
@@ -5647,7 +5681,9 @@ window.CrystalVale={
   settings:function(){return {post:SET.post,living:SET.living,
     portal:SET.portal,fog:SET.fog,blood:SET.blood,film:SET.film,
     dashfx:SET.dashfx,music:SET.music,padSens:SET.padSens,
-    padDead:SET.padDead,padConnected:PAD.connected,padActive:PAD.active,
+    padDead:SET.padDead,invertPad:SET.invertPad,
+    invertTouch:SET.invertTouch,invertMouse:SET.invertMouse,
+    padConnected:PAD.connected,padActive:PAD.active,
     open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},
   setSetting:setSetting,openSettings:openSettings,

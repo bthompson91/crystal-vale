@@ -878,8 +878,8 @@ ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setDashFx"') &&
    html.includes('type="checkbox" id="setMusic"'),
    'seven shader checkboxes plus soundtrack present');
-ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 8,
-   'settings checkboxes default checked in markup');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 10,
+   'settings checkboxes default checked in markup (8 packs + 2 invert)');
 ok(html.includes("SETTINGS_KEY='crystalValeShaders4'") &&
    html.includes("'crystalValeShaders3'"),
    'settings key v4, older choices migrate, new packs default on');
@@ -3821,32 +3821,82 @@ function writePng(name, SCALE = 3) {
     CV.pad.jump = CV.pad.dash = CV.pad.fire = false;
     CV.pad.moveX = CV.pad.moveY = 0; CV.pad.prev = [];
   }
-  // look pitch: 30 degree clamp, smooth recentre to level
+  // look pitch: stick/touch 10 degree cap, instant recentre;
+  // mouse 85 degree cap, no recentre
   {
     aiReset();
     CV.player.pitch = 0;
-    CV.applyLook(0, -10000, 0.01);
+    CV.applyLook(0, 10000, 0.01, 0, 'pad'); /* inverted: pull back */
     ok(Math.abs(CV.player.pitch - CV.pitchMax) < 1e-9 &&
-       Math.abs(CV.pitchMax - Math.PI / 6) < 1e-9,
-       'pitch clamps at 30 degrees up');
-    CV.applyLook(0, 20000, 0.01);
+       Math.abs(CV.pitchMax - Math.PI / 18) < 1e-9,
+       'stick pitch clamps at 10 degrees up');
+    CV.applyLook(0, -20000, 0.01, 0, 'touch'); /* inverted: drag up */
     ok(Math.abs(CV.player.pitch + CV.pitchMax) < 1e-9,
-       'pitch clamps at 30 degrees down');
-    CV.player.pitch = CV.pitchMax; CV.player.lookIdle = 9;
+       'touch pitch clamps at 10 degrees down');
+    // recentre ASAP: no 0.6s delay, fast smooth return
+    CV.player.pitch = CV.pitchMax; CV.player.pitchSrc = 'pad';
+    CV.player.lookIdle = 0.03;
     CV.update(0.016);
     const p1 = CV.player.pitch;
-    ok(p1 > 0 && p1 < CV.pitchMax, 'pitch recentres smoothly, no snap');
-    for (let i = 0; i < 240; i++) CV.update(0.016);
-    ok(Math.abs(CV.player.pitch) < 0.01,
-       'pitch recentres to level when left alone');
-    CV.player.pitch = 0.4; CV.player.lookIdle = 0;
+    ok(p1 > 0 && p1 < CV.pitchMax * 0.95,
+       'pitch recentres immediately and fast, no delay, no snap');
+    for (let i = 0; i < 60; i++) CV.update(0.016);
+    ok(Math.abs(CV.player.pitch) < 0.001,
+       'pitch recentres to level quickly when input stops');
+    // holding stick: fresh input, no fight
+    CV.player.pitch = CV.pitchMax; CV.player.lookIdle = 0;
     CV.update(0.016);
-    ok(CV.player.pitch === 0.4,
-       'pitch holds briefly while look input is fresh');
+    ok(CV.player.pitch === CV.pitchMax,
+       'pitch holds while stick input is fresh');
+    // mouse exception
     CV.player.pitch = 0;
+    CV.applyLook(0, -10000, 0.01, 0, 'mouse');
+    ok(Math.abs(CV.player.pitch - CV.mousePitchMax) < 1e-9 &&
+       Math.abs(CV.mousePitchMax - 85 * Math.PI / 180) < 1e-9,
+       'mouse pitch clamps near 85 degrees, not 10');
+    CV.player.lookIdle = 9;
+    for (let i = 0; i < 240; i++) CV.update(0.016);
+    ok(Math.abs(CV.player.pitch - CV.mousePitchMax) < 1e-9,
+       'mouse pitch never recentres');
+    CV.player.pitch = 0; CV.player.pitchSrc = 'pad';
     ok(html.includes('applyLook(ev.movementX,ev.movementY') &&
        html.includes('applyLook(t.clientX-lookLx,t.clientY-lookLy'),
        'mouse and touch drag both drive pitch');
+  }
+  // invert look: right stick and touch default inverted,
+  // mouse default normal, all independent
+  {
+    const st = CV.settings();
+    ok(st.invertPad === true && st.invertTouch === true &&
+       st.invertMouse === false,
+       'invert defaults: stick and touch on, mouse off');
+    ok(html.includes('id="setInvertPad" checked') &&
+       html.includes('id="setInvertTouch" checked') &&
+       html.includes('id="setInvertMouse">'),
+       'invert toggles in settings markup with defaults');
+    // stick pull back (dy>0) looks up when inverted
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'pad');
+    ok(CV.player.pitch > 0, 'inverted right stick: pull back looks up');
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'touch');
+    ok(CV.player.pitch > 0, 'inverted touch: drag down looks up');
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'mouse');
+    ok(CV.player.pitch < 0, 'mouse normal: mouse down looks down');
+    // independence
+    CV.setSetting('invertPad', false);
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'pad');
+    const padNormal = CV.player.pitch < 0;
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'touch');
+    ok(padNormal && CV.player.pitch > 0 &&
+       CV.settings().invertTouch === true,
+       'invert toggles independent per input');
+    CV.setSetting('invertMouse', true);
+    CV.player.pitch = 0; CV.applyLook(0, 10, 0.01, 0, 'mouse');
+    ok(CV.player.pitch > 0, 'mouse invert toggle works');
+    CV.setSetting('invertPad', true); CV.setSetting('invertMouse', false);
+    CV.player.pitch = 0;
+    ok(html.includes("'pad'") && html.includes("'touch'") &&
+       html.includes("'mouse'"),
+       'pad touch mouse look paths pass their source');
   }
   // projectile vertical seek: uphill and downhill, no horizontal homing
   {

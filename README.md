@@ -28,8 +28,12 @@ Open `index.html`, or play the GitHub Pages build.
   cycle weapons, dpad cycle, Start settings, Back new valley. A or
   Start begins from the menu. Touch plates hide while a controller
   is active. Look sensitivity and deadzone are in Settings.
-- Look pitch is limited to 30 degrees up or down and recentres to
-  level smoothly when you stop looking up or down. Rockets, plasma
+  Invert look is separate per input in Settings: right stick and
+  touch drag default inverted, mouse defaults normal.
+- Stick and touch look pitch is limited to 10 degrees up or down
+  and recentres to level fast as soon as you stop pushing up or
+  down. Mouse look pitch is near-unlimited (85 degrees) and stays
+  where you leave it. Rockets, plasma
   and Soul Cannon shots seek up or down to enemy height, so hills
   do not eat your shots. No sideways homing.
 - Jumping goes higher and launches you forwards a little, even from

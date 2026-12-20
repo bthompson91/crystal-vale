@@ -71,6 +71,12 @@ Open `index.html`, or play the GitHub Pages build.
   double jump stay live, landing costs nothing, and the pad only
   rearms once you step off it. Brutes do not use them. Handy for
   snatching a shard at the top of its bob, or escaping a wave.
+- Two pairs of hell gates portal you across the valley, facing and
+  speed preserved, with a short cooldown. A fog-of-war minimap
+  (Settings toggle, on by default) reveals terrain as you explore,
+  marks pads, seen gates and the awake shard. Brutes show
+  8-direction sprites, bones and rocks litter the valley, bats
+  circle overhead and rats swarm mini brutes.
 - Collect all 10 blood shards. Shards cycle through red, orange,
   yellow, green, blue, pink, purple, aqua, white and black, each
   shard offset from the others; a sleeping shard stays dim.
@@ -205,7 +211,10 @@ Open `index.html`, or play the GitHub Pages build.
   Dash speed lines (radial streaks on dash and double jump),
   Halftone grid (ordered dot shading in sky and terrain; off gives
   solid bands), Double resolution (internal frame doubled each way,
-  HUD scales with it, heavier on battery, off by default), and
+  HUD scales with it, heavier on battery, off by default; every
+  sprite asset also doubles with finer detail - bevelled outlines,
+  rim light, texture and corner smoothing, not a plain upscale),
+  and
   Soundtrack (adaptive score, below). Each pack toggles on its own;
   HUD and crosshair stay crisp on the overlay.
   Opening settings pauses the game. With all three off the game is the

@@ -121,6 +121,8 @@
     <span>Halftone grid<small>Ordered dot shading in sky and terrain</small></span></label>
   <label class="setRow"><input type="checkbox" id="setDoubleRes">
     <span>Double resolution<small>Sharper frame, heavier on battery</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setMinimap" checked>
+    <span>Minimap<small>Fog-of-war map, top left</small></span></label>
   <label class="setRow"><input type="checkbox" id="setMusic" checked>
     <span>Soundtrack<small>Adaptive score, quiet to combat</small></span></label>
   <label class="setRow"><span>Controller look<small id="padNote">No controller yet. Pair one, then press a button.</small></span>
@@ -328,6 +330,8 @@ var SPAWN={x:141,z:222};
 var CRYSTAL_SPOTS=[],ENEMY_SPOTS=[],HEALTH_SPOTS=[];
 var trees=[],crystals=[],enemies=[],healthPickups=[],healthDrops=[];
 var jumpPads=[];
+var gates=[],props=[],bats=[],rats=[];
+var explored=new Uint8Array(64*64),gateCool=0;
 function heightAt(x,z){
   x=clamp(x,0,MAP-1.001);z=clamp(z,0,MAP-1.001);
   var xi=x|0,zi=z|0,xf=x-xi,zf=z-zi,i=zi*MAP+xi;
@@ -543,6 +547,50 @@ function buildWorld(seed){
     }
     jumpPads.push(pad);
   }
+
+  /* hell gates: 2 portal pairs, own rng, dry clear of lava/shards */
+  gates.length=0;gateCool=0;
+  var gateRng=mulberry(WORLD_SEED^0x6a7e5);
+  for(var gi=0;gi<4;gi++){
+    var gz2=190-gi*42,gate=null;
+    for(var gt=0;gt<800&&!gate;gt++){
+      var gc=bankPoint(gz2+(gateRng()-0.5)*24,
+        (gateRng()<0.5?-1:1)*(10+gateRng()*16));
+      var gh2=heightAt(gc.x,gc.z);
+      if(gh2<WATER+0.6||gh2>10)continue;
+      if(!spotOk(gc.x,gc.z,[SPAWN],16))continue;
+      if(!spotOk(gc.x,gc.z,CRYSTAL_SPOTS,10))continue;
+      if(!spotOk(gc.x,gc.z,gates,34))continue;
+      gate={x:gc.x,z:gc.z,y:gh2,pair:gi^1,seen:false,phase:gi*1.7};
+    }
+    if(gate)gates.push(gate);
+  }
+  /* bone and rock props: seeded scatter, no collision */
+  props.length=0;
+  var propRng=mulberry(WORLD_SEED^0xb0e5);
+  for(var pri=0;pri<260&&props.length<90;pri++){
+    var prx=14+propRng()*(MAP-28),prz=14+propRng()*(MAP-28);
+    var prh=heightAt(prx,prz);
+    if(prh<WATER+0.4||prh>11)continue;
+    if(!spotOk(prx,prz,props,7))continue;
+    props.push({x:prx,z:prz,y:prh,kind:(propRng()*5)|0,
+      s:0.7+propRng()*0.9});
+  }
+  /* ambient bats: circling flock, scatter on gunfire */
+  bats.length=0;
+  for(var bai=0;bai<14;bai++){
+    bats.push({cx:40+propRng()*176,cz:40+propRng()*176,
+      r:8+propRng()*16,h:9+propRng()*7,ph:propRng()*6.28,
+      sp:0.35+propRng()*0.4,scatter:0,x:0,z:0,y:0});
+  }
+  /* ambient rats: swarm mini brutes only */
+  rats.length=0;
+  for(var rai=0;rai<16;rai++){
+    var rax=30+propRng()*196,raz=30+propRng()*196;
+    rats.push({x:rax,z:raz,y:heightAt(rax,raz),ph:propRng()*6.28,
+      biteT:0,squeakT:propRng()*8});
+  }
+  explored.fill(0);
   SPAWN_YAW=Math.atan2(CRYSTAL_SPOTS[0].x-SPAWN.x,
     -(CRYSTAL_SPOTS[0].z-SPAWN.z));
   buildPathGrid();
@@ -948,6 +996,254 @@ var SOUL_SPR=[
 "dahhhhad",
 ".daaaad.",
 "..dddd.."];
+
+var GATE_SPR=[ /* hell gate portal: bone arch, swirling fire */
+"....kkkkkk....",
+"..kksssssskk..",
+".ks.oooooo.sk.",
+"ks.ohh..hho.sk",
+"k.oha....aho.k",
+"k.oh..aa..ho.k",
+"k.oa.ahha.ao.k",
+"k.oh..aa..ho.k",
+"k.oha....aho.k",
+"ks.ohh..hho.sk",
+".ks.oooooo.sk.",
+"..kksssssskk..",
+".kkk......kkk.",
+"kkk........kkk"];
+var RIBCAGE_SPR=[
+"..kssssssk..",
+".ks......sk.",
+"ks.kssssk.sk",
+"k.ks....sk.k",
+"ks.kssssk.sk",
+".ks......sk.",
+"..kssssssk..",
+"....kssk...."];
+var SKULL_SPR=[
+".kksssskk.",
+"kssssssssk",
+"kskksskksk",
+"kssssssssk",
+".kskssksk.",
+"..kssssk..",
+"...k..k..."];
+var FEMUR_SPR=[
+"ss......ss",
+"s.sk..ks.s",
+".kssssssk.",
+"..kssssk..",
+".kssssssk.",
+"s.sk..ks.s",
+"ss......ss"];
+var SPINE_SPR=[
+"...kssk...",
+"..kssssk..",
+"...kssk...",
+"..kssssk..",
+"...kssk...",
+"..kssssk..",
+".ksskssk..",
+"kss.kssk.."];
+var ROCK_SPR=[
+"....kkkk....",
+"..kkCCCCkk..",
+".kCCkCCkCCk.",
+"kCCkCCCCkCCk",
+"kCCCCkCCCCk.",
+".kkCCCCCCkk."];
+var BAT_A=[
+"kk..........kk",
+"krrk......krrk",
+".krrkkkkkkrrk.",
+"..krrkddkrrk..",
+"....kdaak....",
+".....kkkk....."];
+var BAT_B=[
+"..............",
+"....kkkkkk....",
+".kkkrrddrrkkk.",
+"krrk.kdaak.krrk",
+"kk....kk....kk",
+".............."];
+var RAT_A=[
+"..........kk",
+"....kkkk.kddk",
+"..kkCCCCkdaak",
+".kCCCCCCCCkk.",
+"kCk.kCCk.k...",
+"....k..k....."];
+var RAT_B=[
+"..........kk",
+"....kkkk.kddk",
+"..kkCCCCkdaak",
+".kCCCCCCCCkk.",
+"..kCk..kCk..",
+"...k....k..."];
+/* 8-direction enemy sprites: front, front-side, side, back-side,
+   back (mirrored for the other side), derived hand transforms of
+   the base art. Eyes only where the face is visible, spine and
+   shoulder shading on backs, profile snout/horn on sides, shield
+   carried on the back when facing away. Poses: stride A/B from
+   base, windup arms raised, stagger/glory head bowed. */
+function flipSprite(spr){
+  if(spr._flip)return spr._flip;
+  spr._flip=spr.map(function(r){return r.split('').reverse().join('');});
+  return spr._flip;
+}
+function dirSprite(base,dir,pose){
+  var key=dir+'_'+(pose||0);
+  base._dir=base._dir||{};
+  if(base._dir[key])return base._dir[key];
+  var rows=base.length,cols=base[0].length,out=[];
+  for(var y=0;y<rows;y++){
+    var row='';
+    for(var x=0;x<cols;x++){
+      var ch=base[y][x],sx=x;
+      if(dir===1||dir===3)sx=Math.round(x*0.82+(x<cols/2?1.4:0.4));
+      if(dir===2)sx=Math.round(2+x*0.62);
+      sx=clamp(sx,0,cols-1);
+      ch=base[y][sx];
+      if(dir===2){ /* profile: one eye, snout, horn swept back */
+        if(ch==='a'&&x!==8)ch='d';
+        if(y===4&&x>9)ch=x===11?'k':'d';
+        if(y<2&&x>6)ch='.';
+        if(y===0&&x===2)ch='s';
+        if(y===1&&x===3)ch='s';
+      }
+      if(dir>=3){ /* back: no eyes, spine stripe, dark shoulders */
+        if(ch==='a')ch='d';
+        if(x===5||x===6){if(y>5&&y<12&&ch!=='k'&&ch!=='.')ch='r';}
+        if(y>=7&&y<=9&&(x<3||x>8)&&ch==='o')ch='r';
+      }
+      if(dir===1&&ch==='a'&&x<cols/2)ch='d'; /* far eye hidden */
+      if(dir===3&&ch==='s'&&y<2&&x<3)ch='.'; /* far horn hidden */
+      if(pose===1&&y>=7&&y<=10&&(x===0||x===cols-1))ch='.'; /* windup arms up */
+      if(pose===1&&y>=4&&y<=6&&(x===0||x===cols-1))ch='o';
+      if(pose===2&&y>=2&&y<=5&&x>=3&&x<=8)ch=base[Math.min(rows-1,y+1)][sx]; /* bowed */
+      row+=ch;
+    }
+    out.push(row);
+  }
+  if(dir===5||dir===6||dir===7)out=flipSprite(out);
+  base._dir[key]=out;
+  return out;
+}
+function enemyDirSector(rel){
+  var a=Math.atan2(Math.sin(rel),Math.cos(rel));
+  var sec=Math.round(a/(Math.PI/4));
+  return ((sec%8)+8)%8;
+}
+/* ---------- hi-res assets: 2x detail sprites ----------
+   Every hand-coded sprite gets a double-resolution version built
+   once, cached on the sprite. Not a nearest-neighbour upscale:
+   each source pixel becomes a 2x2 block with bevelled outline,
+   top-left rim light, bottom-right shade, deterministic texture
+   speckle and panel lines, plus corner smoothing on diagonal
+   silhouette steps. Shading steps only between colours already
+   in the sprite, so shard/pad colour remaps stay exact. Used
+   when double resolution is on; base sprites otherwise. Screen
+   pixel count is unchanged, so frame cost is the same loop. */
+function hiResSprite(spr){
+  if(spr._hi)return spr._hi;
+  var rows=spr.length,cols=spr[0].length;
+  var present={};
+  for(var r=0;r<rows;r++)for(var c=0;c<cols;c++){
+    var ch0=spr[r][c];
+    if(ch0!=='.'&&CHARCOL[ch0]!==undefined)present[ch0]=1;
+  }
+  var ladder=Object.keys(present).sort(function(a,b){
+    return PAL_LUM[CHARCOL[a]]-PAL_LUM[CHARCOL[b]];});
+  function shade(ch,dir){
+    var i=ladder.indexOf(ch);
+    if(i<0)return ch;
+    return ladder[clamp(i+dir,0,ladder.length-1)];
+  }
+  function at(x,y){
+    if(x<0||y<0||x>=cols||y>=rows)return '.';
+    return spr[y][x];
+  }
+  var out=[];
+  for(var y=0;y<rows;y++){
+    var top='',bot='';
+    for(var x=0;x<cols;x++){
+      var ch=spr[y][x];
+      var hash=(x*31+y*17+x*y*7)%11;
+      if(ch==='.'||CHARCOL[ch]===undefined){
+        /* corner smoothing: fill the quadrant toward a diagonal
+           neighbour when both orthogonal neighbours are empty
+           (diagonal tip) or both full (concave notch) */
+        var q=['.','.','.','.'];
+        var diag=[[x-1,y-1,0],[x+1,y-1,1],[x-1,y+1,2],[x+1,y+1,3]];
+        for(var d=0;d<4;d++){
+          var dc=at(diag[d][0],diag[d][1]);
+          if(dc==='.'||CHARCOL[dc]===undefined)continue;
+          var o1=at(diag[d][0],y),o2=at(x,diag[d][1]);
+          var e1=(o1==='.'),e2=(o2==='.');
+          if(e1===e2)q[diag[d][2]]=shade(dc,-1);
+        }
+        top+=q[0]+q[1];bot+=q[2]+q[3];
+        continue;
+      }
+      var edgeT=at(x,y-1)==='.',edgeL=at(x-1,y)==='.';
+      var edgeB=at(x,y+1)==='.',edgeR=at(x+1,y)==='.';
+      var tl=ch,tr=ch,bl=ch,br=ch;
+      if(ch==='k'){ /* bevelled outline */
+        tl=shade(ch,1);
+        if(hash===0)br=shade(ch,1);
+      }else{
+        if(edgeT||edgeL)tl=shade(ch,1);       /* rim light */
+        else if(hash===0)tl=shade(ch,1);      /* texture */
+        if(edgeB||edgeR)br=shade(ch,-1);      /* shade side */
+        else if(hash===5)br=shade(ch,-1);
+        if(hash===3||hash===6||hash===1)tr=shade(ch,1);           /* speckle */
+        if(hash===8||hash===10||hash===4)bl=shade(ch,-1);
+        if(y%3===2&&!edgeB)bl=shade(ch,-1);   /* panel line */
+        if(ch==='a'||ch==='h'){tl=ch;br=shade(ch,-1);} /* glow core */
+      }
+      top+=tl+tr;bot+=bl+br;
+    }
+    out.push(top);out.push(bot);
+  }
+  spr._hi=out;
+  return out;
+}
+function assetSprite(spr){return DOUBLE_RES?hiResSprite(spr):spr;}
+var ASSET_SPRS={tree:TREE_SPR,shard:CRYSTAL_SPR,brute:SENT_A,
+  bruteB:SENT_B,shield:SHIELD_SPR,splitter:SPLIT_SPR,
+  mortar:MORTAR_SPR,fireball:FIRE_SPR,orb:ORB_SPR,
+  vial:HEALTH_SPR,pad:PAD_SPR,beam:BEAM_SPR,glow:GLOW_SPR,
+  gun:GUN_SPR,fist:FIST_SPR,flash:FLASH_SPR,weapon:WEAPON_SPR,
+  rocket:ROCKET_SPR,plasma:PLASMA_SPR,soul:SOUL_SPR,gate:GATE_SPR,
+  ribcage:RIBCAGE_SPR,skull:SKULL_SPR,femur:FEMUR_SPR,
+  spine:SPINE_SPR,rock:ROCK_SPR,bat:BAT_A,rat:RAT_A};
+function assetInfo(){
+  var info={doubleRes:DOUBLE_RES,sprites:{}};
+  for(var name in ASSET_SPRS){
+    var s=ASSET_SPRS[name],hi=hiResSprite(s);
+    var diff=0,total=0;
+    for(var y=0;y<s.length;y++)for(var x=0;x<s[0].length;x++){
+      for(var q=0;q<4;q++){
+        total++;
+        if(hi[y*2+(q>>1)][x*2+(q&1)]!==s[y][x])diff++;
+      }
+    }
+    info.sprites[name]={base:[s[0].length,s.length],
+      hi:[hi[0].length,hi.length],detail:diff/total};
+  }
+  info.gunVariants=GUN_SPRS.map(function(g){
+    var h=hiResSprite(g);return [[g[0].length,g.length],[h[0].length,h.length]];});
+  return info;
+}
+function fxLevel(){
+  if(typeof SET==='undefined')return 3;
+  if(SET.preset==='none')return 0;
+  if(SET.preset==='low')return 1;
+  if(SET.preset==='medium')return 2;
+  if(SET.preset==='high')return 3;
+  return (SET.post?1:0)+(SET.fog?1:0)+(SET.film?1:0);
+}
 /* ---------- 3x5 font ---------- */
 var FONT={
 A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",
@@ -1937,6 +2233,13 @@ function sfx(name,x,z){
       T(f*r,f*0.5,0.4,'square',0.13,{when:t+i*0.03,
         filter:'bandpass',ff:f,q:7,prio:3});});
     N(0.35,0.4,4200,500,'highpass',{prio:3});
+  }else if(name==='portal'){
+    N(0.5,0.3,400,2400,'bandpass',{q:2,prio:2});
+    T(220,880,0.45,'sine',0.16,{prio:2});
+  }else if(name==='bat'){
+    T(2400,3200,0.09,'sine',0.035,{});
+  }else if(name==='rat'){
+    T(1800,2600,0.06,'square',0.03,{filter:'bandpass',ff:2200});
   }else if(name==='win'){
     playSfxClip('banner',1,0.9);
     [220,261.6,329.6,440,659.3].forEach(function(f,i){
@@ -3575,6 +3878,89 @@ function updateEnemies(dt,eyeY){
   updateFireballs(baseDt);
 }
 
+
+/* minimap fog, hell gates, ambient bats and rats */
+function revealExplored(){
+  var cx=(player.x/4)|0,cz=(player.z/4)|0;
+  for(var dz=-5;dz<=5;dz++)for(var dx=-5;dx<=5;dx++){
+    if(dx*dx+dz*dz>25)continue;
+    var x=cx+dx,z=cz+dz;
+    if(x>=0&&x<64&&z>=0&&z<64)explored[z*64+x]=1;
+  }
+  gates.forEach(function(g){
+    var dx=g.x-player.x,dz=g.z-player.z;
+    if(dx*dx+dz*dz<900)g.seen=true;
+  });
+}
+function exploredCount(){
+  var n=0;for(var i=0;i<explored.length;i++)n+=explored[i];return n;
+}
+function updateAmbient(dt){
+  bats.forEach(function(b){
+    if(firing){
+      var dx=b.x-player.x,dz=b.z-player.z;
+      if(dx*dx+dz*dz<900)b.scatter=2.2;
+    }
+    if(b.scatter>0)b.scatter-=dt;
+    b.ph+=dt*b.sp*(b.scatter>0?2.6:1);
+    var rr=b.r*(b.scatter>0?1.7:1);
+    b.x=b.cx+Math.sin(b.ph)*rr;
+    b.z=b.cz+Math.cos(b.ph)*rr;
+    b.y=heightAt(b.x,b.z)+b.h+Math.sin(G.time*2+b.ph*3)*0.8;
+  });
+  if(G.mode!=='playing')return;
+  revealExplored();
+  if(gateCool>0)gateCool-=dt;
+  if(gateCool<=0)for(var gi=0;gi<gates.length;gi++){
+    var g=gates[gi],dx2=player.x-g.x,dz2=player.z-g.z;
+    if(dx2*dx2+dz2*dz2<2.6){
+      var dest=gates[g.pair];
+      if(dest){
+        spawnParticles(player.x,heightAt(player.x,player.z)+1.4,
+          player.z,14,22,5);
+        player.x=dest.x+Math.sin(player.yawRaw)*2.4;
+        player.z=dest.z-Math.cos(player.yawRaw)*2.4;
+        gateCool=2.5;dest.seen=true;
+        spawnParticles(player.x,heightAt(player.x,player.z)+1.4,
+          player.z,2,22,5);
+        sfx('portal',dest.x,dest.z);
+        showToast('HELL GATE');
+      }
+      break;
+    }
+  }
+  rats.forEach(function(r){
+    var target=null,best=1600;
+    enemies.forEach(function(e){
+      if(!e.alive||!e.mini)return;
+      var dx=e.x-r.x,dz=e.z-r.z,d=dx*dx+dz*dz;
+      if(d<best){best=d;target=e;}
+    });
+    var mx=0,mz=0;
+    var pdx=r.x-player.x,pdz=r.z-player.z;
+    if(pdx*pdx+pdz*pdz<36){mx=pdx;mz=pdz;} /* flee player */
+    else if(target){mx=target.x-r.x;mz=target.z-r.z;}
+    else{mx=Math.sin(G.time*0.7+r.ph);mz=Math.cos(G.time*0.9+r.ph);}
+    var ml=Math.sqrt(mx*mx+mz*mz)||1;
+    var sp=target?6.5:2.6;
+    r.x=clamp(r.x+mx/ml*sp*dt,8,MAP-9);
+    r.z=clamp(r.z+mz/ml*sp*dt,8,MAP-9);
+    r.y=heightAt(r.x,r.z);
+    if(r.biteT>0)r.biteT-=dt;
+    if(target&&best<2.6&&r.biteT<=0){
+      r.biteT=1.2;
+      damageEnemy(target,1,{ignoreShield:true,fromX:r.x,fromZ:r.z});
+      sfx('rat',r.x,r.z);
+    }
+    r.squeakT-=dt;
+    if(r.squeakT<=0){r.squeakT=6+rng()*10;
+      if(pdx*pdx+pdz*pdz<400)sfx('rat',r.x,r.z);}
+  });
+  if(rng()<dt*0.05&&bats.length){
+    var b0=bats[(rng()*bats.length)|0];
+    sfx('bat',b0.x,b0.z);
+  }
+}
 function update(dt){
   if(G.hitstop>0&&G.mode==='playing'){
     G.hitstop-=dt;dt*=0.12; /* glory kill hitstop */
@@ -3588,9 +3974,10 @@ function update(dt){
     G.dashFx-dt*2.6);
   updateLightning(dt);
   if(G.shock<2)G.shock+=dt;
-  if(G.mode==='menu'){G.menuYaw+=dt*0.14;updateParticles(dt);return;}
+  if(G.mode==='menu'){G.menuYaw+=dt*0.14;updateAmbient(dt);updateParticles(dt);return;}
   if(G.mode!=='playing'){updateParticles(dt);return;}
   G.timer+=dt;
+  updateAmbient(dt);
   if(G.fireT>0)G.fireT-=dt;
   if(G.muzzle>0)G.muzzle-=dt;
   if(G.hitmark>0)G.hitmark-=dt;
@@ -3862,7 +4249,7 @@ function updateParticles(dt){
   }
 }
 /* ---------- renderer ---------- */
-var BB_MAX=640; /* 135 trees + 75 brutes + minis/elites/fireballs/drops */
+var BB_MAX=900; /* 135 trees + 75 brutes + minis/elites/fireballs/drops */
 var bbX=new Float32Array(BB_MAX),bbZ=new Float32Array(BB_MAX),
     bbY=new Float32Array(BB_MAX),bbW=new Float32Array(BB_MAX),
     bbH=new Float32Array(BB_MAX),bbD=new Float32Array(BB_MAX),
@@ -3902,7 +4289,7 @@ function parseSprite(spr){
   return spr._p;
 }
 function drawSprite(spr,sx,syTop,dw,dh,dist,flashCol,fadeStart){
-  var P=parseSprite(spr);
+  var P=parseSprite(assetSprite(spr));
   /* pick a precomputed mip when shrinking, so branches/horns/shard
      tips stay put between frames instead of aliasing away */
   var shrink=Math.max(P.cols/Math.max(1,dw),P.rows/Math.max(1,dh));
@@ -4067,7 +4454,7 @@ function render(){
   }
   var cloudScale=clamp(W/320,0.6,1.4);
   for(var ci=0;ci<7;ci++){
-    var ca=ci*0.97+0.4;
+    var ca=ci*0.97+0.4+(fxLevel()>=2?G.time*0.008*(ci%2?1:-0.6):0);
     var cd=Math.atan2(Math.sin(ca-yaw),Math.cos(ca-yaw));
     var cx=W/2+Math.tan(cd)*FOCAL;
     if(cx<-60||cx>W+60)continue;
@@ -4104,13 +4491,27 @@ function render(){
         var ci2=colorMap[((wz|0)*MAP+(wx|0))];
         var fog=clamp((perp-55)/75,0,0.8);
         var darkAmt=perp>48?clamp((perp-48)/95,0,0.4):0;
+        if(fxLevel()>=2&&!isWater){
+          /* sector lighting: 32u zones, varied level + flicker */
+          var secH=hash2((wx/32)|0,(wz/32)|0);
+          var flick=secH>0.78?Math.sin(G.time*9+secH*40)*0.08:0;
+          darkAmt+=clamp((secH-0.45)*0.22+flick,0,0.18);
+          if(secH<0.2)darkAmt=Math.max(0,darkAmt-0.12);
+        }
+        if(fxLevel()>=1&&!isWater&&perp<55){
+          /* floor detail: blood pools, ash drifts, rock cracks */
+          var detH=hash2((wx*2)|0,(wz*2)|0);
+          if(h<WATER+1.1&&detH>0.93)ci2=1;
+          else if(detH>0.9)ci2=7;
+          else if(detH<0.015&&perp<35)ci2=0;
+        }
         var nearDetail=(!isWater&&perp<48)?0.08:0;
         var yStart=Math.max(0,yTop);
         for(y=yStart;y<yBuf[x];y++){
           var c=ci2;
           var b=BAYER[(y&3)*4+(x&3)];
           if(isWater){var bb=BAYER[((y+waterPhase)&3)*4+(x&3)];
-            if(ci2===2&&bb>0.96)c=15;else if(b>0.97)c=14;}
+            if(ci2===2&&bb>0.9)c=15;else if(ci2===2&&bb>0.75)c=14;else if(b>0.97)c=14;}
           else if(b<fog)c=(y<HOR+14)?13:12;
           else if(b<darkAmt)c=DARK[c];
           else if(b<nearDetail)c=(c===9?10:DARK[c]);
@@ -4208,7 +4609,12 @@ function render(){
       }
     }
     if(e.state==='glory')eH*=0.72; /* kneeling slump */
-    pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,eType,eFlash,i,e.phase);
+    var toP=Math.atan2(player.x-e.x,-(player.z-e.z));
+    var eDir=enemyDirSector(toP-(e.yaw||0));
+    var ePose=e.state==='windup'?1:
+      ((e.state==='glory'||e.flash>0)?2:0);
+    pushBB(e.x,e.z,heightAt(e.x,e.z),eW,eH,eType,eFlash,i,e.phase,
+      eDir*10+ePose);
     if(e.state==='glory'){
       var gPulse2=0.55+Math.sin(G.time*9+i)*0.14;
       pushBB(e.x,e.z,heightAt(e.x,e.z)+eH+0.25,gPulse2,gPulse2,
@@ -4273,6 +4679,45 @@ function render(){
     pushBB(ps.x,ps.z,ps.y-psSize/2,psSize,psSize,
       ps.kind==='soul'?17:(ps.kind==='rocket'?15:16),0,560+i,0);
   }
+
+  for(i=0;i<gates.length;i++){
+    var gt2=gates[i];
+    var gPulse3=1+Math.sin(G.time*6+gt2.phase)*0.07;
+    pushBB(gt2.x,gt2.z,gt2.y+0.1,4.6*gPulse3,2.2,10,6,1000+i,0,2);
+    pushBB(gt2.x,gt2.z,gt2.y,3.4*gPulse3,4.6*gPulse3,23,0,1010+i,0);
+    if(fxLevel()>=2&&((G.time*8+i)%2<1))
+      spawnParticles(gt2.x,gt2.y+2.2,gt2.z,14,1,2.5);
+  }
+  for(i=0;i<props.length;i++){
+    var pr2=props[i];
+    pushBB(pr2.x,pr2.z,pr2.y,1.7*pr2.s,1.1*pr2.s,24,0,1100+i,0,pr2.kind);
+  }
+  for(i=0;i<bats.length;i++){
+    var ba=bats[i];
+    pushBB(ba.x,ba.z,ba.y,1.5,0.65,25,0,1200+i,ba.ph,
+      (Math.sin(G.time*14+ba.ph*4)>0?0:1));
+  }
+  for(i=0;i<rats.length;i++){
+    var ra=rats[i];
+    pushBB(ra.x,ra.z,ra.y,0.85,0.42,26,0,1300+i,ra.ph,
+      (Math.sin(G.time*16+ra.ph*5)>0?0:1));
+  }
+  /* lava glow halos near the river, capped */
+  if(fxLevel()>=1)for(i=0;i<10;i++){
+    var lz=player.z-40+i*9,lx=riverX(lz);
+    pushBB(lx,lz,WATER+0.25,7,2.6,10,6,1400+i,0,2);
+  }
+  /* fireball and pickup glow */
+  if(fxLevel()>=1){
+    for(i=0;i<fireballs.length;i++){
+      var fb2=fireballs[i];
+      pushBB(fb2.x,fb2.z,fb2.y-0.8,1.9,1.9,10,6,1500+i,0,14);
+    }
+    for(i=0;i<healthDrops.length;i++){
+      var hd2=healthDrops[i];
+      pushBB(hd2.x,hd2.z,hd2.y+0.15,1.4,0.7,10,6,1600+i,0,1);
+    }
+  }
   /* reinitialise the index permutation every frame. Truncating last
      frame's sorted list when n drops keeps stale slots and drops
      current ones: whole items flicker in and out at any distance. */
@@ -4316,6 +4761,22 @@ function render(){
     else if(bbType[j]===21)spr=BEAM_SPR;
     else if(bbType[j]===8)spr=SPLIT_SPR;
     else if(bbType[j]===9)spr=MORTAR_SPR;
+    else if(bbType[j]===23)spr=GATE_SPR;
+    else if(bbType[j]===24)spr=[RIBCAGE_SPR,SKULL_SPR,FEMUR_SPR,
+      SPINE_SPR,ROCK_SPR][bbCol[j]%5];
+    else if(bbType[j]===25)spr=bbCol[j]?BAT_B:BAT_A;
+    else if(bbType[j]===26)spr=bbCol[j]?RAT_B:RAT_A;
+    if(bbType[j]===2||bbType[j]===7||bbType[j]===8||bbType[j]===9||
+       bbType[j]===11||bbType[j]===12||bbType[j]===13){
+      var dirSec=Math.floor(bbCol[j]/10),dirPose=bbCol[j]%10;
+      var baseSpr=spr;
+      if((bbType[j]===7||bbType[j]===11||bbType[j]===12||
+          bbType[j]===13)&&dirSec>=2&&dirSec<=6)
+        baseSpr=SENT_A; /* shield on the back from behind */
+      spr=dirSprite(baseSpr,dirSec===7?1:(dirSec===6?2:
+        (dirSec===5?3:dirSec)),dirPose);
+      if(dirSec>=5)spr=flipSprite(spr);
+    }
     SPR_REMAP=(bbType[j]===1)?SHARD_REMAPS[bbCol[j]]:
       (bbType[j]===20?PAD_REMAP:(bbType[j]===21?BEAM_REMAP:null));
     SPR_NOFOG=(bbType[j]===20||bbType[j]===21);
@@ -4373,6 +4834,7 @@ function fmtTime(s){
   return m+':'+(ss<10?'0':'')+ss;
 }
 function drawSpriteFlat(spr,x,y,scale){
+  if(DOUBLE_RES){spr=hiResSprite(spr);scale=scale/2;}
   var rows=spr.length,cols=spr[0].length;
   var dw=Math.max(1,Math.round(cols*scale)),dh=Math.max(1,Math.round(rows*scale));
   x=Math.round(x);y=Math.round(y);
@@ -4456,6 +4918,8 @@ function computeLayouts(){
   layBox(boxes,'pickuparrow',W/2-55*U,L.pickupY,110*U,15*U);
   L.dashX=5*U;L.dashY=barH+3*U;L.dashW=52*U;
   layBox(boxes,'dash',L.dashX,L.dashY,L.dashW,7*U);
+  L.mapSize=(compact?40:46)*U;L.mapX=5*U;L.mapY=barH+28*U;
+  L.minimap=layBox(boxes,'minimap',L.mapX,L.mapY,L.mapSize,L.mapSize);
   L.mutedX=5*U;L.mutedY=barH+12*U;
   layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',U),5*U);
   L.toastScale=fitScale('FIND 10 BLOOD SHARDS',W-24*U,2*U);
@@ -4783,6 +5247,39 @@ function drawTouchPlates(){
     drawPlate(p,plateBox(p.id));
   }
 }
+
+function drawMinimap(L){
+  if(typeof SET!=='undefined'&&SET.minimap===false)return;
+  var U=L.u||1,ms=L.mapSize,mx=L.mapX,my=L.mapY;
+  rect(mx-U,my-U,ms+2*U,ms+2*U,0);
+  rect(mx-U,my-U,ms+2*U,U,1);rect(mx-U,my+ms,ms+2*U,U,1);
+  for(var cy=0;cy<64;cy++)for(var cx=0;cx<64;cx++){
+    var px=mx+Math.floor(cx*ms/64),py=my+Math.floor(cy*ms/64);
+    var pw=Math.max(1,Math.floor((cx+1)*ms/64)-Math.floor(cx*ms/64));
+    var ph=Math.max(1,Math.floor((cy+1)*ms/64)-Math.floor(cy*ms/64));
+    if(!explored[cy*64+cx]){rect(px,py,pw,ph,11);continue;}
+    var wx=cx*4+2,wz=cy*4+2;
+    var col=heightAt(wx,wz)<WATER?2:colorMap[(wz|0)*MAP+(wx|0)];
+    rect(px,py,pw,ph,col===2?2:DARK[col]);
+  }
+  function dot(wx,wz,col,sz){
+    var px=mx+Math.round(wx/MAP*ms),py=my+Math.round(wz/MAP*ms);
+    rect(px-sz,py-sz,sz*2+1,sz*2+1,col);
+  }
+  jumpPads.forEach(function(jp){
+    if(explored[((jp.z/4)|0)*64+((jp.x/4)|0)])dot(jp.x,jp.z,17,U);
+  });
+  gates.forEach(function(g){if(g.seen)dot(g.x,g.z,15,U);});
+  if(G.lockLeft<=0)crystals.forEach(function(c){
+    if(!c.taken&&Math.sin(G.time*6)>-0.3)dot(c.x,c.z,14,U);
+  });
+  /* player arrow facing */
+  var px2=mx+player.x/MAP*ms,py2=my+player.z/MAP*ms;
+  var fx=Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  for(var ai=0;ai<4;ai++)
+    rect(Math.round(px2+fx*ai*U)-U,Math.round(py2+fz*ai*U)-U,2*U,2*U,3);
+  rect(Math.round(px2)-U,Math.round(py2)-U,2*U,2*U,15);
+}
 function drawViewmodelAndHud(){
   var L=HUDL,s=L.s,U=L.u||1;
   /* vignette over the world, under the HUD */
@@ -4890,6 +5387,7 @@ function drawViewmodelAndHud(){
       Math.round(30*U*clamp(G.slowT/Math.max(0.01,G.slowMax),0,1)),4*U,1);
   }
   if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',U,13);
+  drawMinimap(L);
   drawShardArrow(L);
   drawPickupArrow(L);
   if(G.toastT>0&&G.mode==='playing'){
@@ -4967,7 +5465,7 @@ function drawMenu(){
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
 var SET={post:true,living:true,portal:true,fog:true,blood:true,
-  film:true,dashfx:true,halftone:true,doubleRes:false,music:true,padSens:1,padDead:0.18,
+  film:true,dashfx:true,halftone:true,doubleRes:false,music:true,minimap:true,padSens:1,padDead:0.18,
   invertPad:true,invertTouch:true,invertMouse:false,mouseSens:1,preset:'high'};
 var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
@@ -4982,6 +5480,7 @@ var setEls={post:document.getElementById('setPost'),
   halftone:document.getElementById('setHalftone'),
   doubleRes:document.getElementById('setDoubleRes'),
   music:document.getElementById('setMusic'),
+  minimap:document.getElementById('setMinimap'),
   padSens:document.getElementById('setPadSens'),
   padDead:document.getElementById('setPadDead'),
   invertPad:document.getElementById('setInvertPad'),
@@ -5039,6 +5538,7 @@ function loadSettings(){
       SET.halftone=parsed.halftone!==false;
       SET.doubleRes=parsed.doubleRes===true;
       SET.music=parsed.music!==false;
+      SET.minimap=parsed.minimap!==false;
       if(typeof parsed.padSens==='number')
         SET.padSens=clamp(parsed.padSens,0.4,2);
       if(typeof parsed.padDead==='number')
@@ -5065,7 +5565,7 @@ function syncSettingsUI(){
     if(setEls[k]){setEls[k].checked=SET[k];
       setEls[k].disabled=unavailable&&k!=='music';}
   });
-  ['halftone','doubleRes','invertPad','invertTouch','invertMouse'].forEach(function(k){
+  ['halftone','doubleRes','invertPad','invertTouch','invertMouse','minimap'].forEach(function(k){
     if(setEls[k])setEls[k].checked=SET[k];});
   if(setEls.mouseSens)setEls.mouseSens.value=SET.mouseSens;
   if(setEls.padSens)setEls.padSens.value=SET.padSens;
@@ -5405,7 +5905,7 @@ function presentFrame(){
     setSetting(key,!!setEls[key].checked);
   });
 });
-['halftone','doubleRes','invertPad','invertTouch','invertMouse'].forEach(function(key){
+['halftone','doubleRes','invertPad','invertTouch','invertMouse','minimap'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('change',function(){
     setSetting(key,!!setEls[key].checked);
   });
@@ -5820,13 +6320,16 @@ window.CrystalVale={
   settings:function(){return {post:SET.post,living:SET.living,
     portal:SET.portal,fog:SET.fog,blood:SET.blood,film:SET.film,
     dashfx:SET.dashfx,halftone:SET.halftone,doubleRes:SET.doubleRes,
-    music:SET.music,padSens:SET.padSens,
+    music:SET.music,minimap:SET.minimap,padSens:SET.padSens,
     padDead:SET.padDead,invertPad:SET.invertPad,
     invertTouch:SET.invertTouch,invertMouse:SET.invertMouse,
     mouseSens:SET.mouseSens,preset:SET.preset,
     padConnected:PAD.connected,padActive:PAD.active,
     open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},
+  assetInfo:assetInfo,gates:gates,props:props,bats:bats,rats:rats,
+  exploredCount:exploredCount,enemyDirSector:enemyDirSector,
+  dirSprite:dirSprite,fxLevel:fxLevel,updateAmbient:updateAmbient,
   setSetting:setSetting,applyFxPreset:applyFxPreset,openSettings:openSettings,
   closeSettings:closeSettings,
   shaderSource:function(){return {vertex:VERT_SRC,fragment:FRAG_SRC};},

@@ -381,6 +381,11 @@ function isolate() {
   CV.healthDrops.length = 0;
   CV.trees.forEach(t => { t.x = home.x; t.z = home.z + 60; });
   CV.jumpPads.forEach(p => { p.x = home.x; p.z = home.z + 60; });
+  CV.gates.forEach(g => { g.x = home.x; g.z = home.z + 60; });
+  CV.props.forEach(g => { g.x = home.x; g.z = home.z + 60; });
+  CV.bats.forEach(g => { g.x = home.x; g.z = home.z + 60; g.cx = home.x; g.cz = home.z + 60; });
+  CV.rats.forEach(g => { g.x = home.x; g.z = home.z + 60; });
+  CV.applyFxPreset('none'); CV.setSetting('halftone', true);
   CV.teleport(home.x, home.z); CV.setYaw(0);
 }
 function snapBuf() { return Uint32Array.from(CV.buf32); }
@@ -464,6 +469,7 @@ isolate();
   freezeTime(); CV.render();
   ok(CV.billboards().count === 1, 'half-visible edge tree not culled');
 }
+CV.applyFxPreset('high');
 // depth metric: terrain stores perpendicular distance, capped at cull range
 CV.setViewport(5120, 1440);
 CV.start(); freezeTime(); CV.render();
@@ -878,8 +884,8 @@ ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setDashFx"') &&
    html.includes('type="checkbox" id="setMusic"'),
    'seven shader checkboxes plus soundtrack present');
-ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 11,
-   'settings checkboxes default checked in markup (8 packs + halftone + 2 invert)');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 12,
+   'settings checkboxes default checked in markup (8 packs + halftone + minimap + 2 invert)');
 ok(html.includes("SETTINGS_KEY='crystalValeShaders4'") &&
    html.includes("'crystalValeShaders3'"),
    'settings key v4, older choices migrate, new packs default on');
@@ -3301,7 +3307,7 @@ function bootFresh(storageData, glMode, search) {
   // intensity rises with alert brutes, falls when quiet
   aiReset();
   CV.enemies.slice(0, 6).forEach((e, i) => {
-    e.alive = true; e.state = 'chase';
+    e.alive = true; e.state = 'idle';
     e.x = CV.player.x + i * 3; e.z = CV.player.z - 12;
   });
   CV.audio.setIntensity(0.1); CV.audio.setHeat(0.2);
@@ -4010,6 +4016,121 @@ function writePng(name, SCALE = 3) {
     ok(CV.settings().halftone === true && diff2 < diff / 10,
        'halftone back on restores dot grid');
   }
+  // hi-res assets: 2x detail sprites paired with double resolution
+  {
+    const info = CV.assetInfo();
+    const names = Object.keys(info.sprites);
+    ok(names.length >= 18 &&
+       names.every(n => {
+         const s = info.sprites[n];
+         return s.hi[0] === s.base[0] * 2 && s.hi[1] === s.base[1] * 2;
+       }),
+       'all assets double in resolution (' + names.length + ' sprites)');
+    ok(names.every(n => info.sprites[n].detail > 0.10),
+       'hi-res assets have real detail, not NN upscale (min ' +
+       Math.min(...names.map(n => info.sprites[n].detail)).toFixed(2) + ')');
+    ok(info.gunVariants.length === 7 &&
+       info.gunVariants.every(g => g[1][0] === g[0][0] * 2 && g[1][1] === g[0][1] * 2),
+       'all 7 weapon viewmodels hi-res double size');
+    ok(html.includes('function hiResSprite') &&
+       html.includes('assetSprite(spr)') &&
+       html.includes('scale=scale/2'),
+       'draw paths select hi-res assets in double resolution');
+    // mode switching renders both ways, layout holds
+    CV.setViewport(1280, 720);
+    CV.setSetting('doubleRes', true);
+    CV.start(); CV.render();
+    ok(CV.assetInfo().doubleRes === true &&
+       new Set(CV.buf32).size >= 10,
+       'double resolution renders hi-res asset frame');
+    const lay = CV.layout(), v = CV.view();
+    ok(lay.hud.boxes.every(b => b.x + b.w <= v.W && b.y + b.h <= v.H),
+       'hi-res mode HUD layout inside frame');
+    CV.setSetting('doubleRes', false);
+    CV.render();
+    ok(CV.assetInfo().doubleRes === false &&
+       new Set(CV.buf32).size >= 10,
+       'base resolution renders base asset frame');
+  }
+
+  // minimap, 8-dir enemies, gates, props, bats, rats, fx levels
+  {
+    ok(CV.settings().minimap === true &&
+       html.includes('id="setMinimap" checked'),
+       'minimap defaults on, toggle in settings');
+    CV.newValley(4242); CV.start();
+    const before = CV.exploredCount();
+    CV.update(1 / 60);
+    ok(CV.exploredCount() > before && before === 0,
+       'fog of war reveals explored cells (' + CV.exploredCount() + ')');
+    for (const [vw, vh] of [[393, 852], [1280, 720], [2560, 1080]]) {
+      CV.setViewport(vw, vh);
+      const v = CV.view(), lay = CV.layout();
+      const mm = lay.hud.boxes.find(b => b.label === 'minimap');
+      const top = lay.hud.boxes.find(b => b.label === 'topbar');
+      ok(mm && mm.x >= 0 && mm.y >= top.h &&
+         mm.x + mm.w <= v.W && mm.y + mm.h <= v.H,
+         'minimap inside frame below top bar at ' + vw + 'x' + vh);
+    }
+    CV.setViewport(1280, 720); CV.render();
+    ok(new Set(CV.buf32).size >= 10, 'minimap frame renders');
+    CV.setSetting('minimap', false);
+    ok(CV.settings().minimap === false, 'minimap toggle off');
+    CV.setSetting('minimap', true);
+    // 8-direction sectors
+    ok(CV.enemyDirSector(0) === 0 &&
+       CV.enemyDirSector(Math.PI / 4) === 1 &&
+       CV.enemyDirSector(Math.PI / 2) === 2 &&
+       CV.enemyDirSector(Math.PI) === 4 &&
+       CV.enemyDirSector(-Math.PI / 2) === 6,
+       'enemy direction sectors front/side/back');
+    const info2 = CV.assetInfo();
+    ok(info2.sprites.gate.hi[0] === info2.sprites.gate.base[0] * 2 &&
+       info2.sprites.bat && info2.sprites.rat &&
+       info2.sprites.ribcage && info2.sprites.skull,
+       'gate/bat/rat/bone assets hi-res too');
+    // gates: 2 pairs, teleport preserves facing, cooldown
+    ok(CV.gates.length === 4 &&
+       CV.gates.every(g => CV.gates[g.pair] &&
+         CV.gates[g.pair].pair === CV.gates.indexOf(g)),
+       '2 hell gate pairs placed');
+    const g0 = CV.gates[0], g1 = CV.gates[g0.pair];
+    CV.teleport(g0.x, g0.z); CV.setYaw(0.5);
+    const yawBefore = CV.player.yawRaw;
+    CV.updateAmbient(0.016);
+    const dd = Math.hypot(CV.player.x - g1.x, CV.player.z - g1.z);
+    ok(dd < 4 && CV.player.yawRaw === yawBefore,
+       'gate teleports to pair, facing preserved');
+    const pxAfter = CV.player.x;
+    CV.teleport(g1.x, g1.z); CV.updateAmbient(0.016);
+    ok(Math.hypot(CV.player.x - g1.x, CV.player.z - g1.z) < 0.1,
+       'gate cooldown prevents bounce loop');
+    ok(CV.props.length >= 40, 'bone/rock props scattered (' +
+       CV.props.length + ')');
+    ok(CV.bats.length === 14 && CV.rats.length === 16,
+       'ambient bats and rats present');
+    // rats bite mini brutes only
+    const mini = CV.enemies[0];
+    mini.alive = true; mini.mini = true; mini.hp = 99; mini.maxHp = 99;
+    mini.x = CV.player.x + 20; mini.z = CV.player.z;
+    mini.homeX = mini.x; mini.homeZ = mini.z;
+    const rat = CV.rats[0];
+    rat.x = mini.x + 0.5; rat.z = mini.z; rat.biteT = 0;
+    const hpBefore = mini.hp, playerHp = CV.G.health;
+    CV.updateAmbient(0.016);
+    ok(mini.hp < hpBefore && CV.G.health === playerHp,
+       'rat bites mini brute, no player damage');
+    mini.mini = false;
+    // fx levels gate glow/sector/detail
+    CV.applyFxPreset('none');
+    ok(CV.fxLevel() === 0, 'FX None: glow/sector/detail off');
+    CV.applyFxPreset('low');
+    ok(CV.fxLevel() === 1, 'FX Low: basic glow');
+    CV.applyFxPreset('high');
+    ok(CV.fxLevel() === 3, 'FX High: full sector lighting');
+    CV.render();
+    ok(new Set(CV.buf32).size >= 10, 'sector-lit frame renders');
+  }
   // settings close + FX presets
   {
     ok(html.includes('id="settingsCloseTop"') &&
@@ -4312,6 +4433,28 @@ CV.setViewport(1280, 720);
   CV.G.toastT = 0;
   CV.render();
 }
+{
+  // hi-res assets scene: double resolution, brute + shard close
+  CV.newValley(1337);
+  CV.setViewport(1280, 720);
+  CV.setSetting('doubleRes', true);
+  CV.start();
+  const e = CV.enemies[0];
+  e.alive = true; e.state = 'idle';
+  CV.teleport(e.x, e.z + 11);
+  CV.setYaw(Math.atan2(e.x - CV.player.x, -(e.z - CV.player.z)));
+  const shard = CV.crystals[0];
+  shard.x = e.x - 4; shard.z = e.z - 2;
+  shard.y = CV.heightAt(shard.x, shard.z); shard.taken = false;
+  const gate = CV.gates[0];
+  gate.x = e.x + 5; gate.z = e.z - 3;
+  gate.y = CV.heightAt(gate.x, gate.z); gate.seen = true;
+  CV.G.lockLeft = 0; CV.G.toastT = 0; CV.player.pitch = 0;
+  CV.updateAmbient(0.016);
+  CV.render();
+}
+writePng('frame-hires.png', 2);
+CV.setSetting('doubleRes', false);
 writePng('frame-aqua-pad.png');
 
 // shard lightning shot: bolt up from a pink shard, aqua beam beside

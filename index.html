@@ -90,6 +90,10 @@
     <span>Film grain and grade<small>Grain, slight barrel, contrast</small></span></label>
   <label class="setRow"><input type="checkbox" id="setDashFx" checked>
     <span>Dash speed lines<small>Radial streaks on dash and double jump</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setHalftone" checked>
+    <span>Halftone grid<small>Ordered dot shading in sky and terrain</small></span></label>
+  <label class="setRow"><input type="checkbox" id="setDoubleRes">
+    <span>Double resolution<small>Sharper frame, heavier on battery</small></span></label>
   <label class="setRow"><input type="checkbox" id="setMusic" checked>
     <span>Soundtrack<small>Adaptive score, quiet to combat</small></span></label>
   <label class="setRow"><span>Controller look<small id="padNote">No controller yet. Pair one, then press a button.</small></span>
@@ -124,6 +128,8 @@
 var W=320,H=180,FOCAL=210,HORIZON=83,HFOV=75,ASPECT=16/9,TANHALF=0.76;
 var VIEW_W=1280,VIEW_H=720; /* CSS viewport, for DOM button layout */
 var MAP=256,WATER=1.15,PIXEL_BUDGET=57600;
+var DOUBLE_RES=false;
+function resScale(){return DOUBLE_RES?2:1;}
 var YAW_STEPS=128,YAW_STEP=Math.PI*2/YAW_STEPS;
 /* hell palette 0-15: black, blood, lava, bone, scorched earth,
    smoke, ember. Scoped exception from 16 up, jump pads and shards
@@ -199,13 +205,23 @@ function hfovForAspect(a){
 function computeView(vw,vh){
   VIEW_W=vw||320;VIEW_H=vh||180;
   ASPECT=clamp((vw||320)/Math.max(1,vh||180),0.42,3.556);
-  W=Math.max(96,Math.round(Math.sqrt(PIXEL_BUDGET*ASPECT)));
-  H=Math.max(80,Math.round(W/ASPECT));
-  while(W*H>64000){if(W>H)W--;else H--;}
+  var rs=resScale();
+  W=Math.max(96*rs,Math.round(Math.sqrt(PIXEL_BUDGET*rs*rs*ASPECT)));
+  H=Math.max(80*rs,Math.round(W/ASPECT));
+  while(W*H>64000*rs*rs){if(W>H)W--;else H--;}
   HFOV=hfovForAspect(ASPECT);
   FOCAL=(W/2)/Math.tan(HFOV*Math.PI/360);
   TANHALF=(W/2)/FOCAL;
   HORIZON=Math.round(H*0.46);
+}
+function buildSkyCol(){
+  if(!SKYCOL)return;
+  for(var sy=0;sy<HORIZON+8;sy++)for(var sx=0;sx<4;sx++){
+    var tt=sy/Math.max(1,HORIZON),bv=BAYER[(sy&3)*4+sx];
+    /* clear blood-orange gradient, smoke only as sparse dither */
+    SKYCOL[sy*4+sx]=tt<0.42?(bv<0.16+tt*0.25?12:13)
+                             :(bv<0.22?13:14);
+  }
 }
 function allocBuffers(){
   canvas.width=W;canvas.height=H;
@@ -222,12 +238,7 @@ function allocBuffers(){
   for(var co=0;co<W;co++){COL_OFF[co]=Math.atan2(co-W/2,FOCAL);
     COL_COS[co]=Math.cos(COL_OFF[co]);}
   SKYCOL=new Uint8Array((HORIZON+8)*4);
-  for(var sy=0;sy<HORIZON+8;sy++)for(var sx=0;sx<4;sx++){
-    var tt=sy/Math.max(1,HORIZON),bv=BAYER[(sy&3)*4+sx];
-    /* clear blood-orange gradient, smoke only as sparse dither */
-    SKYCOL[sy*4+sx]=tt<0.42?(bv<0.16+tt*0.25?12:13)
-                             :(bv<0.22?13:14);
-  }
+  buildSkyCol();
 }
 /* resize only: realloc buffers + layout, never touches game state */
 function applyView(vw,vh){
@@ -245,7 +256,15 @@ function resizeToWindow(){
   }
   applyView(vw,vh);
 }
-var BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(function(v){return (v+0.5)/16;});
+var BAYER_SRC=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(function(v){return (v+0.5)/16;});
+var BAYER=BAYER_SRC.slice();
+/* halftone off: every Bayer threshold becomes 0.5, so ordered dot
+   shading turns into solid bands everywhere it was used (sky,
+   terrain fog, sprite fade, vignette) with no per-pixel branch */
+function applyHalftone(on){
+  for(var i=0;i<16;i++)BAYER[i]=on?BAYER_SRC[i]:0.5;
+  buildSkyCol();
+}
 allocBuffers();
 
 /* ---------- deterministic rng + value noise ---------- */
@@ -4340,76 +4359,77 @@ function layBox(list,label,x,y,w,h){
   list.push(b);return b;
 }
 function computeLayouts(){
-  var boxes=[],compact=W<300,s=compact?1:2;
-  var barH=compact?23:16;
+  var U=resScale();
+  var boxes=[],compact=W/U<300,s=(compact?1:2)*U;
+  var barH=(compact?23:16)*U;
   var hpW=textW('HP',s),healthW=textW('100',s),timerW=textW('00:00',s);
-  var ks=(!compact&&W<360)?1:s; /* kills/foes shrink to fit row */
+  var ks=(!compact&&W/U<360)?U:s; /* kills/foes shrink to fit row */
   var countW=textW('0/10',s),killsW=textW('KILLS 00',ks),foesW=textW('FOES 00',ks);
-  var L={compact:compact,s:s,ks:ks,barH:barH,boxes:boxes};
+  var L={compact:compact,s:s,ks:ks,u:U,barH:barH,boxes:boxes};
   if(compact){
     /* two rows: HP + timer, then shards + kills */
-    L.hpX=5;L.hpY=3;
-    L.barX=5+hpW+4;
-    L.barW=Math.round(clamp(W*0.3,34,64));
-    L.healthX=L.barX+L.barW+4;
-    L.timerX=W-5;L.timerY=3;
-    L.shardX=5;L.shardY=12;L.countX=5+10+3;L.countY=14;
-    L.killsX=L.countX+countW+10;L.killsY=14;
-    L.foesX=L.killsX+killsW+8;L.foesY=14;
+    L.hpX=5*U;L.hpY=3*U;
+    L.barX=5*U+hpW+4*U;
+    L.barW=Math.round(clamp(W*0.3,34*U,64*U));
+    L.healthX=L.barX+L.barW+4*U;
+    L.timerX=W-5*U;L.timerY=3*U;
+    L.shardX=5*U;L.shardY=12*U;L.countX=5*U+10*U+3*U;L.countY=14*U;
+    L.killsX=L.countX+countW+10*U;L.killsY=14*U;
+    L.foesX=L.killsX+killsW+8*U;L.foesY=14*U;
   }else{
-    var barW=Math.round(clamp(W*0.17,44,80));
-    var need=5+hpW+4+barW+4+healthW+12+10+3+countW+12+killsW+10+foesW+10+timerW+5;
-    if(need>W)barW=Math.max(30,barW-(need-W));
-    L.hpX=5;L.hpY=3;
-    L.barX=5+hpW+4;L.barW=barW;
-    L.healthX=L.barX+barW+4;
-    L.shardX=L.healthX+healthW+12;L.shardY=1;
-    L.countX=L.shardX+10+3;L.countY=3;
-    L.killsX=L.countX+countW+12;L.killsY=3;
-    L.foesX=L.killsX+killsW+10;L.foesY=ks<s?5:3;L.killsY=ks<s?5:3;
-    L.timerX=W-5;L.timerY=3;
+    var barW=Math.round(clamp(W*0.17,44*U,80*U));
+    var need=(5+4+4+12+10+3+12+10+10+5)*U+hpW+barW+healthW+countW+killsW+foesW+timerW;
+    if(need>W)barW=Math.max(30*U,barW-(need-W));
+    L.hpX=5*U;L.hpY=3*U;
+    L.barX=5*U+hpW+4*U;L.barW=barW;
+    L.healthX=L.barX+barW+4*U;
+    L.shardX=L.healthX+healthW+12*U;L.shardY=1*U;
+    L.countX=L.shardX+10*U+3*U;L.countY=3*U;
+    L.killsX=L.countX+countW+12*U;L.killsY=3*U;
+    L.foesX=L.killsX+killsW+10*U;L.foesY=(ks<s?5:3)*U;L.killsY=(ks<s?5:3)*U;
+    L.timerX=W-5*U;L.timerY=3*U;
   }
   layBox(boxes,'topbar',0,0,W,barH);
   layBox(boxes,'hp',L.hpX,L.hpY,hpW,5*s);
-  layBox(boxes,'hpbar',L.barX,compact?3:4,L.barW,compact?6:7);
+  layBox(boxes,'hpbar',L.barX,(compact?3:4)*U,L.barW,(compact?6:7)*U);
   layBox(boxes,'health',L.healthX,L.hpY,healthW,5*s);
   layBox(boxes,'timer',L.timerX-timerW,L.timerY,timerW,5*s);
-  layBox(boxes,'shard',L.shardX,L.shardY,10,13);
+  layBox(boxes,'shard',L.shardX,L.shardY,10*U,13*U);
   layBox(boxes,'shardcount',L.countX,L.countY,countW,5*s);
   layBox(boxes,'kills',L.killsX,L.killsY,killsW,5*ks);
   layBox(boxes,'foes',L.foesX,L.foesY,foesW,5*ks);
   /* ammo top right, clear of the touch buttons at the bottom */
-  var ammoW=textW('RELOAD',s)+12,ammoH=5*s+7;
-  L.ammo=layBox(boxes,'ammo',W-ammoW,barH+1,ammoW,ammoH);
-  L.arrowY=barH+2;
-  layBox(boxes,'shardarrow',W/2-41,L.arrowY,82,15);
-  L.pickupY=L.arrowY+16;
-  layBox(boxes,'pickuparrow',W/2-55,L.pickupY,110,15);
-  L.dashX=5;L.dashY=barH+3;L.dashW=52;
-  layBox(boxes,'dash',L.dashX,L.dashY,L.dashW,7);
-  L.mutedX=5;L.mutedY=barH+12;
-  layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',1),5);
-  L.toastScale=fitScale('FIND 10 BLOOD SHARDS',W-24,2);
-  var toastW=Math.min(W-12,textW('FIND 10 BLOOD SHARDS',L.toastScale)+12);
-  L.toastY=Math.max(barH+ammoH+7,L.pickupY+17);
-  layBox(boxes,'toast',W/2-toastW/2,L.toastY,toastW,5*L.toastScale+6);
+  var ammoW=textW('RELOAD',s)+12*U,ammoH=5*s+7*U;
+  L.ammo=layBox(boxes,'ammo',W-ammoW,barH+U,ammoW,ammoH);
+  L.arrowY=barH+2*U;
+  layBox(boxes,'shardarrow',W/2-41*U,L.arrowY,82*U,15*U);
+  L.pickupY=L.arrowY+16*U;
+  layBox(boxes,'pickuparrow',W/2-55*U,L.pickupY,110*U,15*U);
+  L.dashX=5*U;L.dashY=barH+3*U;L.dashW=52*U;
+  layBox(boxes,'dash',L.dashX,L.dashY,L.dashW,7*U);
+  L.mutedX=5*U;L.mutedY=barH+12*U;
+  layBox(boxes,'muted',L.mutedX,L.mutedY,textW('MUTED',U),5*U);
+  L.toastScale=fitScale('FIND 10 BLOOD SHARDS',W-24*U,2*U);
+  var toastW=Math.min(W-12*U,textW('FIND 10 BLOOD SHARDS',L.toastScale)+12*U);
+  L.toastY=Math.max(barH+ammoH+7*U,L.pickupY+17*U);
+  layBox(boxes,'toast',W/2-toastW/2,L.toastY,toastW,5*L.toastScale+6*U);
   /* win / death block, centred */
-  var eShort=H<160;
-  var eTitle=fitScale('SHARDS CLAIMED',W-16,eShort?2:3);
-  var eLine=fitScale('ALL 10 BLOOD SHARDS FOUND',W-16,eShort?1:2);
-  var eStats=fitScale('TIME 00:00 KILLS 00 SEED 000000',W-16,eShort?1:2);
-  var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16,eShort?1:2);
-  var eG1=eShort?6:12,eG2=eShort?5:10,eG3=eShort?8:16,eBtn=eShort?18:22;
-  var eSide=W>=210;
-  var eTotal=5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6+eBtn+
-    (eSide?0:6+eBtn);
-  var eY=Math.max(barH+4,Math.round((H-eTotal)/2));
+  var eShort=H/U<160;
+  var eTitle=fitScale('SHARDS CLAIMED',W-16*U,(eShort?2:3)*U);
+  var eLine=fitScale('ALL 10 BLOOD SHARDS FOUND',W-16*U,(eShort?1:2)*U);
+  var eStats=fitScale('TIME 00:00 KILLS 00 SEED 000000',W-16*U,(eShort?1:2)*U);
+  var eRetry=fitScale('CLICK OR TAP TO RETRY',W-16*U,(eShort?1:2)*U);
+  var eG1=(eShort?6:12)*U,eG2=(eShort?5:10)*U,eG3=(eShort?8:16)*U,eBtn=(eShort?18:22)*U;
+  var eSide=W/U>=210;
+  var eTotal=5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6*U+eBtn+
+    (eSide?0:6*U+eBtn);
+  var eY=Math.max(barH+4*U,Math.round((H-eTotal)/2));
   L.end={titleScale:eTitle,lineScale:eLine,statsScale:eStats,
     retryScale:eRetry,titleY:eY,lineY:eY+5*eTitle+eG1,
     statsY:eY+5*eTitle+eG1+5*eLine+eG2,
     retryY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3,
-    newY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6,
-    setY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6+(eSide?0:eBtn+6),
+    newY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6*U,
+    setY:eY+5*eTitle+eG1+5*eLine+eG2+5*eStats+eG3+5*eRetry+6*U+(eSide?0:eBtn+6*U),
     btnH:eBtn};
   layBox(boxes,'endtitle',W/2-textW('SHARDS CLAIMED',eTitle)/2,
     L.end.titleY,textW('SHARDS CLAIMED',eTitle),5*eTitle);
@@ -4417,27 +4437,27 @@ function computeLayouts(){
     L.end.lineY,textW('ALL 10 BLOOD SHARDS FOUND',eLine),5*eLine);
   layBox(boxes,'endretry',W/2-textW('CLICK OR TAP TO RETRY',eRetry)/2,
     L.end.retryY,textW('CLICK OR TAP TO RETRY',eRetry),5*eRetry);
-  var eNewW=textW('NEW VALLEY',2)+20,eSetW=textW('SETTINGS',2)+20;
+  var eNewW=textW('NEW VALLEY',2*U)+20*U,eSetW=textW('SETTINGS',2*U)+20*U;
   L.endNewBox=layBox(boxes,'endnewvalley',
-    eSide?W/2-(eNewW+eSetW+8)/2:W/2-eNewW/2,L.end.newY,eNewW,L.end.btnH);
+    eSide?W/2-(eNewW+eSetW+8*U)/2:W/2-eNewW/2,L.end.newY,eNewW,L.end.btnH);
   L.endSetBox=layBox(boxes,'endsettings',
-    eSide?W/2-(eNewW+eSetW+8)/2+eNewW+8:W/2-eSetW/2,L.end.setY,
+    eSide?W/2-(eNewW+eSetW+8*U)/2+eNewW+8*U:W/2-eSetW/2,L.end.setY,
     eSetW,L.end.btnH);
   HUDL=L;
   /* menu block, centred, wraps by shrinking text first */
-  var mBoxes=[],short=H<160;
-  var panelW=Math.min(W-12,300),panelX=Math.round((W-panelW)/2);
-  var med=H<230;
-  var titleScale=fitScale('SHARDS OF SHEOL',panelW-16,
-    short?2:(W<210?2:(med?3:4)));
-  var subScale=fitScale('FIND 10 BLOOD SHARDS',panelW-16,short?1:2);
-  var promptScale=fitScale('CLICK OR TAP TO START',panelW-16,short?1:2);
+  var mBoxes=[],short=H/U<160;
+  var panelW=Math.min(W-12*U,300*U),panelX=Math.round((W-panelW)/2);
+  var med=H/U<230;
+  var titleScale=fitScale('SHARDS OF SHEOL',panelW-16*U,
+    (short?2:(W/U<210?2:(med?3:4)))*U);
+  var subScale=fitScale('FIND 10 BLOOD SHARDS',panelW-16*U,(short?1:2)*U);
+  var promptScale=fitScale('CLICK OR TAP TO START',panelW-16*U,(short?1:2)*U);
   var controls=['WASD MOVE - MOUSE LOOK - CLICK FIRE',
     'SPACE JUMP X2 - SHIFT DASH',
     'R RELOAD - M MUTE - 1-7 GUNS',
     'TOUCH: LEFT STICK - DRAG TO LOOK',
     'SHARDS FLOAT - HITS SLOW YOU'];
-  if(textW(controls[0],1)>panelW-12)
+  if(textW(controls[0],U)>panelW-12*U)
     controls=['WASD MOVE - MOUSE LOOK','CLICK FIRE - SPACE JUMP X2',
       'SHIFT DASH - R RELOAD','1-7 GUNS - M MUTE','TOUCH: LEFT STICK','DRAG TO LOOK',
       'REGEN - DOUBLE DASH AT 6','SHARDS FLOAT: GRAB LOW OR JUMP',
@@ -4445,50 +4465,50 @@ function computeLayouts(){
   if(short)
     controls=['WASD OR TOUCH MOVE - CLICK FIRE',
       'REGEN AFTER 4S - DOUBLE DASH SHARD 6'];
-  var iconScale=short?1:(med?2:3),iconW=10*iconScale,iconH=13*iconScale;
-  var gap=H>260?10:((short||med)?4:6);
-  var mSide=panelW>=200;
-  var total=iconH+gap+5*titleScale+gap+2+gap+5*subScale+4+5+4+5+gap
-    +5*promptScale+gap+controls.length*9-4+gap+(short?18:22)
-    +(mSide?0:gap+(short?18:22));
-  var startY=Math.max(6,Math.round((H-total)/2));
-  var M={boxes:mBoxes,panelX:panelX,panelW:panelW,
-    panelY:Math.max(2,startY-6),panelH:Math.min(H-4,total+12),
+  var iconScale=(short?1:(med?2:3))*U,iconW=10*iconScale,iconH=13*iconScale;
+  var gap=(H/U>260?10:((short||med)?4:6))*U;
+  var mSide=panelW>=200*U;
+  var total=iconH+gap+5*titleScale+gap+2*U+gap+5*subScale+(4+5+4+5)*U+gap
+    +5*promptScale+gap+controls.length*9*U-4*U+gap+(short?18:22)*U
+    +(mSide?0:gap+(short?18:22)*U);
+  var startY=Math.max(6*U,Math.round((H-total)/2));
+  var M={boxes:mBoxes,panelX:panelX,panelW:panelW,u:U,
+    panelY:Math.max(2*U,startY-6*U),panelH:Math.min(H-4*U,total+12*U),
     iconScale:iconScale,iconX:Math.round(W/2-iconW/2),iconY:startY,
     titleScale:titleScale,subScale:subScale,promptScale:promptScale,
     controls:controls,controlYs:[]};
   var y=startY+iconH+gap;
   M.titleY=y;y+=5*titleScale+gap;
-  M.ruleY=y;y+=2+gap;
-  M.subY=y;y+=5*subScale+4;
-  M.guardY=y;y+=5+4;
-  M.seedY=y;y+=5+gap;
+  M.ruleY=y;y+=2*U+gap;
+  M.subY=y;y+=5*subScale+4*U;
+  M.guardY=y;y+=5*U+4*U;
+  M.seedY=y;y+=5*U+gap;
   M.promptY=y;y+=5*promptScale+gap;
-  for(var i=0;i<controls.length;i++){M.controlYs.push(y);y+=9;}
-  M.newY=y-4+gap;
-  M.setY=M.newY+(mSide?0:(short?18:22)+gap);
+  for(var i=0;i<controls.length;i++){M.controlYs.push(y);y+=9*U;}
+  M.newY=y-4*U+gap;
+  M.setY=M.newY+(mSide?0:(short?18:22)*U+gap);
   layBox(mBoxes,'menupanel',M.panelX,M.panelY,panelW,M.panelH);
   layBox(mBoxes,'menuicon',M.iconX,M.iconY,iconW,iconH);
   layBox(mBoxes,'menutitle',W/2-textW('SHARDS OF SHEOL',titleScale)/2,
     M.titleY,textW('SHARDS OF SHEOL',titleScale),5*titleScale);
   layBox(mBoxes,'menusub',W/2-textW('FIND 10 BLOOD SHARDS',subScale)/2,
     M.subY,textW('FIND 10 BLOOD SHARDS',subScale),5*subScale);
-  layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',1)/2,
-    M.guardY,textW('GUARDED BY HELL BRUTES',1),5);
-  layBox(mBoxes,'menuseed',W/2-textW('SEED 000000',1)/2,
-    M.seedY,textW('SEED 000000',1),5);
+  layBox(mBoxes,'menuguard',W/2-textW('GUARDED BY HELL BRUTES',U)/2,
+    M.guardY,textW('GUARDED BY HELL BRUTES',U),5*U);
+  layBox(mBoxes,'menuseed',W/2-textW('SEED 000000',U)/2,
+    M.seedY,textW('SEED 000000',U),5*U);
   layBox(mBoxes,'menuprompt',W/2-textW('CLICK OR TAP TO START',promptScale)/2,
     M.promptY,textW('CLICK OR TAP TO START',promptScale),5*promptScale);
   for(var j=0;j<controls.length;j++)
-    layBox(mBoxes,'menucontrol'+j,W/2-textW(controls[j],1)/2,
-      M.controlYs[j],textW(controls[j],1),5);
-  var mNewW=textW('NEW VALLEY',2)+20,mSetW=textW('SETTINGS',2)+20;
+    layBox(mBoxes,'menucontrol'+j,W/2-textW(controls[j],U)/2,
+      M.controlYs[j],textW(controls[j],U),5*U);
+  var mNewW=textW('NEW VALLEY',2*U)+20*U,mSetW=textW('SETTINGS',2*U)+20*U;
   M.newBox=layBox(mBoxes,'menunewvalley',
-    mSide?W/2-(mNewW+mSetW+8)/2:W/2-mNewW/2,M.newY,
-    mNewW,short?18:22);
+    mSide?W/2-(mNewW+mSetW+8*U)/2:W/2-mNewW/2,M.newY,
+    mNewW,(short?18:22)*U);
   M.setBox=layBox(mBoxes,'menusettings',
-    mSide?W/2-(mNewW+mSetW+8)/2+mNewW+8:W/2-mSetW/2,M.setY,
-    mSetW,short?18:22);
+    mSide?W/2-(mNewW+mSetW+8*U)/2+mNewW+8*U:W/2-mSetW/2,M.setY,
+    mSetW,(short?18:22)*U);
   MENUL=M;
 }
 /* shard arrow: nearest uncollected shard, relative to facing.
@@ -4519,28 +4539,29 @@ function drawShardArrow(L){
   if(!info)return;
   var distTxt=Math.round(info.dist)+'M'+
     (info.lockLeft>0?' KILL '+info.lockLeft:'');
-  var boxW=38+textW(distTxt,1)+8;
+  var U=L.u||1;
+  var boxW=(38+8)*U+textW(distTxt,U);
   var bx=Math.round(W/2-boxW/2),by=L.arrowY;
-  rect(bx,by,boxW,15,0);
-  rect(bx,by+14,boxW,1,1);
-  var cx=bx+11,cy=by+7;
+  rect(bx,by,boxW,15*U,0);
+  rect(bx,by+14*U,boxW,U,1);
+  var cx=bx+11*U,cy=by+7*U;
   var q=info.dir8*Math.PI/4;
   var vx=Math.sin(q),vy=-Math.cos(q);
   var close=info.dist<16;
   var col=close&&(Math.sin(G.time*8)>0)?15:14;
-  var len=close?7:6;
-  for(var t=-len+2;t<=len;t++){
-    rect(cx+vx*t-1,cy+vy*t-1,2,2,col);
+  var len=(close?7:6)*U;
+  for(var t=-len+2*U;t<=len;t+=U){
+    rect(cx+vx*t-U,cy+vy*t-U,2*U,2*U,col);
   }
   /* arrow head: two barbs back from the tip */
   var tipX=cx+vx*len,tipY=cy+vy*len;
   [-2.5,2.5].forEach(function(off){
     var a=q+Math.PI+off*0.28;
-    for(var t2=0;t2<=4;t2++)
-      rect(tipX+Math.sin(a)*t2-1,tipY-Math.cos(a)*t2-1,2,2,col);
+    for(var t2=0;t2<=4*U;t2+=U)
+      rect(tipX+Math.sin(a)*t2-U,tipY-Math.cos(a)*t2-U,2*U,2*U,col);
   });
-  drawSpriteFlat(CRYSTAL_SPR,bx+boxW-textW(distTxt,1)-16,by+2,1);
-  drawText(bx+boxW-4,by+5,distTxt,1,close?15:3,'r');
+  drawSpriteFlat(CRYSTAL_SPR,bx+boxW-textW(distTxt,U)-16*U,by+2*U,U);
+  drawText(bx+boxW-4*U,by+5*U,distTxt,U,close?15:3,'r');
 }
 /* second pointer: closest weapon or ammo pickup, whichever nearer.
    Bone-white arrow under the shard arrow, label names the gun/pool. */
@@ -4571,32 +4592,33 @@ function drawPickupArrow(L){
   var info=pickupArrowInfo();
   if(!info)return;
   var distTxt=Math.round(info.dist)+'M';
-  var boxW=34+textW(info.label,1)+4+textW(distTxt,1)+6;
+  var U=L.u||1;
+  var boxW=44*U+textW(info.label,U)+textW(distTxt,U);
   var bx=Math.round(W/2-boxW/2),by=L.pickupY;
-  rect(bx,by,boxW,15,0);
-  rect(bx,by+14,boxW,1,3);
-  var cx=bx+11,cy=by+7;
+  rect(bx,by,boxW,15*U,0);
+  rect(bx,by+14*U,boxW,U,3);
+  var cx=bx+11*U,cy=by+7*U;
   var q=info.dir8*Math.PI/4;
   var vx=Math.sin(q),vy=-Math.cos(q);
   var close=info.dist<10;
   var col=close&&(Math.sin(G.time*8)>0)?15:3;
-  var len=close?7:6;
-  for(var t=-len+2;t<=len;t++)
-    rect(cx+vx*t-1,cy+vy*t-1,2,2,col);
+  var len=(close?7:6)*U;
+  for(var t=-len+2*U;t<=len;t+=U)
+    rect(cx+vx*t-U,cy+vy*t-U,2*U,2*U,col);
   var tipX=cx+vx*len,tipY=cy+vy*len;
   [-2.5,2.5].forEach(function(off){
     var a=q+Math.PI+off*0.28;
-    for(var t2=0;t2<=4;t2++)
-      rect(tipX+Math.sin(a)*t2-1,tipY-Math.cos(a)*t2-1,2,2,col);
+    for(var t2=0;t2<=4*U;t2+=U)
+      rect(tipX+Math.sin(a)*t2-U,tipY-Math.cos(a)*t2-U,2*U,2*U,col);
   });
-  var gx=bx+22;
+  var gx=bx+22*U;
   if(info.kind==='weapon'){ /* gun glyph */
-    rect(gx,by+5,10,3,2);rect(gx+7,by+3,3,2,2);rect(gx+2,by+8,3,4,2);
+    rect(gx,by+5*U,10*U,3*U,2);rect(gx+7*U,by+3*U,3*U,2*U,2);rect(gx+2*U,by+8*U,3*U,4*U,2);
   }else{ /* bullet glyph */
-    rect(gx+1,by+4,2,7,14);rect(gx+4,by+3,2,8,14);rect(gx+7,by+4,2,7,14);
+    rect(gx+U,by+4*U,2*U,7*U,14);rect(gx+4*U,by+3*U,2*U,8*U,14);rect(gx+7*U,by+4*U,2*U,7*U,14);
   }
-  drawText(gx+13,by+5,info.label,1,2);
-  drawText(bx+boxW-4,by+5,distTxt,1,close?15:3,'r');
+  drawText(gx+13*U,by+5*U,info.label,U,2);
+  drawText(bx+boxW-4*U,by+5*U,distTxt,U,close?15:3,'r');
 }
 /* chamfered plate polygons, fractions of the button box */
 var PLATES=[
@@ -4667,14 +4689,14 @@ function drawPlate(p,box){
     for(var px=x;px<x+w;px++){
       if(px<0||px>=W)continue;
       if(!inPlate(p.pts,x,y,w,h,px+0.5,py+0.5))continue;
-      var inner=inPlate(p.pts,x+2,y+2,w-4,h-4,px+0.5,py+0.5);
+      var bi=2*resScale();var inner=inPlate(p.pts,x+bi,y+bi,w-2*bi,h-2*bi,px+0.5,py+0.5);
       drawBuf[py*W+px]=PAL32[inner?fill:border];
     }
   }
   var label=plateLabel(p);
-  var sc=fitScale(label,w-4,2);
+  var sc=fitScale(label,w-4*resScale(),2*resScale());
   var tx=Math.round(x+w/2),ty=Math.round(y+h/2-5*sc/2);
-  drawText(tx+1,ty+1,label,sc,0,'c');
+  drawText(tx+resScale(),ty+resScale(),label,sc,0,'c');
   drawText(tx,ty,label,sc,dimmed?13:(pressed?15:14),'c');
 }
 function drawStick(){
@@ -4713,18 +4735,18 @@ function drawTouchPlates(){
   }
 }
 function drawViewmodelAndHud(){
-  var L=HUDL,s=L.s;
+  var L=HUDL,s=L.s,U=L.u||1;
   /* vignette over the world, under the HUD */
-  var vt=Math.round(clamp(Math.min(W,H)*0.055,5,14));
+  var vt=Math.round(clamp(Math.min(W,H)*0.055,5*U,14*U));
   rectDither(0,0,W,vt,0,0.4);rectDither(0,H-vt,W,vt,0,0.45);
   rectDither(0,0,vt,H,0,0.4);rectDither(W-vt,0,vt,H,0,0.4);
   if(G.hurt>0){
-    var hAmt=clamp(G.hurt,0,0.45),ht=Math.max(4,vt-2);
+    var hAmt=clamp(G.hurt,0,0.45),ht=Math.max(4*U,vt-2*U);
     rectDither(0,0,W,ht,1,hAmt);rectDither(0,H-ht,W,ht,1,hAmt);
     rectDither(0,0,ht,H,1,hAmt);rectDither(W-ht,0,ht,H,1,hAmt);
   }
   if(G.health<=25&&G.mode==='playing'&&Math.sin(G.time*6)>0)
-    rectDither(0,0,W,4,1,0.6);
+    rectDither(0,0,W,4*U,1,0.6);
   /* gun viewmodel, bottom centre, bob + recoil */
   var gs=gunScale(),gw=Math.round(21*gs),gh=Math.round(20*gs);
   var bobX=Math.sin(G.bob)*2*gs/3,bobY2=Math.abs(Math.cos(G.bob))*2*gs/3;
@@ -4737,7 +4759,7 @@ function drawViewmodelAndHud(){
   if(shadersActive()){hudBuf32.fill(0);drawBuf=hudBuf32;}
   /* crosshair at screen centre + hitmarker */
   var cx=Math.round(W/2),cy=Math.round(H/2);
-  var arm=Math.round(clamp(Math.min(W,H)*0.035,4,8));
+  var arm=Math.round(clamp(Math.min(W,H)*0.035,4*U,8*U));
   var th=Math.max(1,Math.round(arm/4)),gap2=Math.round(arm*0.45);
   rect(cx-gap2-arm,cy-th,arm,2*th+1,0);rect(cx+gap2+1,cy-th,arm,2*th+1,0);
   rect(cx-th,cy-gap2-arm,2*th+1,arm,0);rect(cx-th,cy+gap2+1,2*th+1,arm,0);
@@ -4753,79 +4775,79 @@ function drawViewmodelAndHud(){
   /* glory prompt when a staggered foe is in finisher range */
   if(G.mode==='playing'&&gloryTarget()){
     var gTxt='GLORY KILL',gSc=Math.max(1,s);
-    var gW=textW(gTxt,gSc)+12,gX=Math.round(W/2-gW/2);
-    var gY=cy+arm+10;
-    rect(gX,gY,gW,5*gSc+8,0);
-    rect(gX,gY+gSc*5+7,gW,1,1);
-    drawText(W/2,gY+4,gTxt,gSc,
+    var gW=textW(gTxt,gSc)+12*U,gX=Math.round(W/2-gW/2);
+    var gY=cy+arm+10*U;
+    rect(gX,gY,gW,5*gSc+8*U,0);
+    rect(gX,gY+gSc*5+7*U,gW,U,1);
+    drawText(W/2,gY+4*U,gTxt,gSc,
       Math.sin(G.time*10)>0?14:15,'c');
   }
   /* HUD top bar */
-  rect(0,0,W,L.barH,0);rect(0,L.barH,W,1,1);
+  rect(0,0,W,L.barH,0);rect(0,L.barH,W,U,1);
   drawText(L.hpX,L.hpY,'HP',s,3);
-  var barY=L.compact?3:4,barH2=L.compact?6:7;
+  var barY=(L.compact?3:4)*U,barH2=(L.compact?6:7)*U;
   rect(L.barX,barY,L.barW,barH2,9);
-  var hpW=Math.round((L.barW-2)*clamp(G.health,0,100)/100);
-  rect(L.barX+1,barY+1,hpW,barH2-2,
+  var hpW=Math.round((L.barW-2*U)*clamp(G.health,0,100)/100);
+  rect(L.barX+U,barY+U,hpW,barH2-2*U,
     G.health<=25&&Math.sin(G.time*8)>0?15:1);
   if(G.health>100){ /* overheal overflow strip over the base bar */
-    var overW=Math.round((L.barW-2)*clamp(G.health-100,0,100)/100);
-    rect(L.barX+1,barY+1,overW,2,14);
+    var overW=Math.round((L.barW-2*U)*clamp(G.health-100,0,100)/100);
+    rect(L.barX+U,barY+U,overW,2*U,14);
   }
   drawText(L.healthX,L.hpY,String(Math.ceil(G.health)),s,
     G.health>100?14:3);
-  drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,1);
+  drawSpriteFlat(CRYSTAL_SPR,L.shardX,L.shardY,U);
   drawText(L.countX,L.countY,G.got+'/10',s,3);
   drawText(L.killsX,L.killsY,'KILLS '+G.kills,L.ks,3);
   drawText(L.foesX,L.foesY,'FOES '+aliveEnemies(),L.ks,1);
   drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
-  if(PAD.active)drawText(L.timerX,L.timerY+8*s,'PAD',1,15,'r');
+  if(PAD.active)drawText(L.timerX,L.timerY+8*s,'PAD',U,15,'r');
   /* ammo top right, clear of touch buttons */
   var ammoTxt=G.reloadT>0?'RELOAD':(curW===0?
     (G.ammo+'/'+ammoPool.bullets):(curW===7?'--':
     String(ammoPool[WEAPONS[curW].pool])));
   rect(L.ammo.x,L.ammo.y,L.ammo.w,L.ammo.h,0);
-  rect(L.ammo.x,L.ammo.y+L.ammo.h-1,L.ammo.w,1,1);
-  drawText(W-6,L.ammo.y+3,ammoTxt,s,
+  rect(L.ammo.x,L.ammo.y+L.ammo.h-U,L.ammo.w,U,1);
+  drawText(W-6*U,L.ammo.y+3*U,ammoTxt,s,
     weaponAmmo(curW)<=3&&G.reloadT<=0?1:14,'r');
-  var wLabel=WEAPONS[curW].short,wLabW=textW(wLabel,1)+8;
-  rect(W-3-wLabW,L.ammo.y+L.ammo.h+1,wLabW,9,0);
-  rect(W-3-wLabW,L.ammo.y+L.ammo.h+9,wLabW,1,1);
-  drawText(W-6,L.ammo.y+L.ammo.h+2,wLabel,1,3,'r');
+  var wLabel=WEAPONS[curW].short,wLabW=textW(wLabel,U)+8*U;
+  rect(W-3*U-wLabW,L.ammo.y+L.ammo.h+U,wLabW,9*U,0);
+  rect(W-3*U-wLabW,L.ammo.y+L.ammo.h+9*U,wLabW,U,1);
+  drawText(W-6*U,L.ammo.y+L.ammo.h+2*U,wLabel,U,3,'r');
   /* dash refresh: label + bar, bright when a charge is ready.
      Two segments once double dash unlocks at shard 6. */
-  drawText(L.dashX,L.dashY,'DASH',1,player.dashCharges>0?15:13);
-  var dMax=dashMax(),segW=dMax>1?15:32;
+  drawText(L.dashX,L.dashY,'DASH',U,player.dashCharges>0?15:13);
+  var dMax=dashMax(),segW=(dMax>1?15:32)*U;
   for(var di=0;di<dMax;di++){
-    var segX=L.dashX+18+di*(segW+2);
-    rect(segX,L.dashY+1,segW,4,9);
+    var segX=L.dashX+18*U+di*(segW+2*U);
+    rect(segX,L.dashY+U,segW,4*U,9);
     var segFrac=player.dashCharges>di?1:
       (player.dashCharges===di&&player.dashCool>0?
         1-player.dashCool/2.5:0);
-    if(segFrac>0)rect(segX,L.dashY+1,Math.round(segW*segFrac),4,
+    if(segFrac>0)rect(segX,L.dashY+U,Math.round(segW*segFrac),4*U,
       player.dashCharges>di?15:2);
   }
   if(G.speedBoostT>0){
-    drawText(L.dashX,L.dashY+8,'SPEED',1,15);
-    rect(L.dashX+24,L.dashY+9,32,4,9);
-    rect(L.dashX+24,L.dashY+9,
-      Math.round(32*clamp(G.speedBoostT/5,0,1)),4,15);
+    drawText(L.dashX,L.dashY+8*U,'SPEED',U,15);
+    rect(L.dashX+24*U,L.dashY+9*U,32*U,4*U,9);
+    rect(L.dashX+24*U,L.dashY+9*U,
+      Math.round(32*U*clamp(G.speedBoostT/5,0,1)),4*U,15);
   }
   if(G.slowT>0){
-    var slowY=L.dashY+(G.speedBoostT>0?16:8);
-    drawText(L.dashX,slowY,'SLOWED',1,1);
-    rect(L.dashX+26,slowY+1,30,4,9);
-    rect(L.dashX+26,slowY+1,
-      Math.round(30*clamp(G.slowT/Math.max(0.01,G.slowMax),0,1)),4,1);
+    var slowY=L.dashY+(G.speedBoostT>0?16:8)*U;
+    drawText(L.dashX,slowY,'SLOWED',U,1);
+    rect(L.dashX+26*U,slowY+U,30*U,4*U,9);
+    rect(L.dashX+26*U,slowY+U,
+      Math.round(30*U*clamp(G.slowT/Math.max(0.01,G.slowMax),0,1)),4*U,1);
   }
-  if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',1,13);
+  if(G.muted)drawText(L.mutedX,L.mutedY,'MUTED',U,13);
   drawShardArrow(L);
   drawPickupArrow(L);
   if(G.toastT>0&&G.mode==='playing'){
-    var ts=L.toastScale,tw=Math.min(W-12,textW(G.toast,ts)+12);
-    rect(W/2-tw/2,L.toastY,tw,5*ts+6,0);
-    rect(W/2-tw/2,L.toastY+5*ts+5,tw,1,1);
-    drawText(W/2,L.toastY+3,G.toast,ts,14,'c');
+    var ts=L.toastScale,tw=Math.min(W-12*U,textW(G.toast,ts)+12*U);
+    rect(W/2-tw/2,L.toastY,tw,5*ts+6*U,0);
+    rect(W/2-tw/2,L.toastY+5*ts+5*U,tw,U,1);
+    drawText(W/2,L.toastY+3*U,G.toast,ts,14,'c');
   }
   /* hurt/low-health dither lives in the world buffer (drawn with
      the vignette above), never over crisp HUD text */
@@ -4833,12 +4855,12 @@ function drawViewmodelAndHud(){
     var E=L.end;
     /* solid dark panel behind end text: the old 62% dither scrim
        dotted the HUD and let portal orange swamp orange text */
-    var panelW=Math.min(W-8,300),panelX=Math.round((W-panelW)/2);
-    var panelY=Math.max(L.barH+2,E.titleY-8);
-    var panelH=(E.setY+L.endSetBox.h+8)-panelY;
+    var panelW=Math.min(W-8*U,300*U),panelX=Math.round((W-panelW)/2);
+    var panelY=Math.max(L.barH+2*U,E.titleY-8*U);
+    var panelH=(E.setY+L.endSetBox.h+8*U)-panelY;
     rect(panelX,panelY,panelW,panelH,0);
-    rect(panelX,panelY,panelW,2,1);
-    rect(panelX,panelY+panelH-2,panelW,2,1);
+    rect(panelX,panelY,panelW,2*U,1);
+    rect(panelX,panelY+panelH-2*U,panelW,2*U,1);
     function shadowText(x,y,txt,sc,col){
       drawText(x+sc,y+sc,txt,sc,0,'c');
       drawText(x,y,txt,sc,col,'c');
@@ -4855,37 +4877,37 @@ function drawViewmodelAndHud(){
     shadowText(W/2,E.retryY,'CLICK OR TAP TO RETRY',E.retryScale,
       Math.sin(G.time*4)>0?15:14);
     rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,L.endNewBox.h,12);
-    rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,2,2);
-    drawText(L.endNewBox.x+L.endNewBox.w/2,E.newY+(E.btnH>18?6:4),'NEW VALLEY',2,14,'c');
+    rect(L.endNewBox.x,L.endNewBox.y,L.endNewBox.w,2*U,2);
+    drawText(L.endNewBox.x+L.endNewBox.w/2,E.newY+(E.btnH>18*U?6:4)*U,'NEW VALLEY',2*U,14,'c');
     rect(L.endSetBox.x,L.endSetBox.y,L.endSetBox.w,L.endSetBox.h,12);
-    rect(L.endSetBox.x,L.endSetBox.y,L.endSetBox.w,2,2);
-    drawText(L.endSetBox.x+L.endSetBox.w/2,E.setY+(E.btnH>18?6:4),'SETTINGS',2,14,'c');
+    rect(L.endSetBox.x,L.endSetBox.y,L.endSetBox.w,2*U,2);
+    drawText(L.endSetBox.x+L.endSetBox.w/2,E.setY+(E.btnH>18*U?6:4)*U,'SETTINGS',2*U,14,'c');
   }
   drawTouchPlates();
 }
 function drawMenu(){
-  var M=MENUL;
+  var M=MENUL,U=M.u||1;
   rectDither(0,0,W,H,0,0.34);
   rect(M.panelX,M.panelY,M.panelW,M.panelH,0);
-  rect(M.panelX,M.panelY,M.panelW,2,1);
-  rect(M.panelX,M.panelY+M.panelH-2,M.panelW,2,1);
+  rect(M.panelX,M.panelY,M.panelW,2*U,1);
+  rect(M.panelX,M.panelY+M.panelH-2*U,M.panelW,2*U,1);
   drawSpriteFlat(CRYSTAL_SPR,M.iconX,M.iconY,M.iconScale);
   drawText(W/2+M.titleScale,M.titleY+M.titleScale,'SHARDS OF SHEOL',M.titleScale,0,'c');
   drawText(W/2,M.titleY,'SHARDS OF SHEOL',M.titleScale,15,'c');
-  rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2,1);
+  rect(W/2-M.panelW*0.26,M.ruleY,M.panelW*0.52,2*U,1);
   drawText(W/2,M.subY,'FIND 10 BLOOD SHARDS',M.subScale,14,'c');
-  drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',1,3,'c');
-  drawText(W/2,M.seedY,'SEED '+WORLD_SEED,1,13,'c');
+  drawText(W/2,M.guardY,'GUARDED BY HELL BRUTES',U,3,'c');
+  drawText(W/2,M.seedY,'SEED '+WORLD_SEED,U,13,'c');
   drawText(W/2,M.promptY,'CLICK OR TAP TO START',M.promptScale,
     Math.sin(G.time*4)>0?15:14,'c');
   for(var i=0;i<M.controls.length;i++)
-    drawText(W/2,M.controlYs[i],M.controls[i],1,3,'c');
+    drawText(W/2,M.controlYs[i],M.controls[i],U,3,'c');
   rect(M.newBox.x,M.newBox.y,M.newBox.w,M.newBox.h,12);
-  rect(M.newBox.x,M.newBox.y,M.newBox.w,2,2);
-  drawText(M.newBox.x+M.newBox.w/2,M.newY+(M.newBox.h>18?6:4),'NEW VALLEY',2,14,'c');
+  rect(M.newBox.x,M.newBox.y,M.newBox.w,2*U,2);
+  drawText(M.newBox.x+M.newBox.w/2,M.newY+(M.newBox.h>18*U?6:4)*U,'NEW VALLEY',2*U,14,'c');
   rect(M.setBox.x,M.setBox.y,M.setBox.w,M.setBox.h,12);
-  rect(M.setBox.x,M.setBox.y,M.setBox.w,2,2);
-  drawText(M.setBox.x+M.setBox.w/2,M.setY+(M.setBox.h>18?6:4),'SETTINGS',2,14,'c');
+  rect(M.setBox.x,M.setBox.y,M.setBox.w,2*U,2);
+  drawText(M.setBox.x+M.setBox.w/2,M.setY+(M.setBox.h>18*U?6:4)*U,'SETTINGS',2*U,14,'c');
 }
 
 /* ---------- optional shader packs (settings, default on) ----------
@@ -4896,7 +4918,7 @@ function drawMenu(){
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
 var SET={post:true,living:true,portal:true,fog:true,blood:true,
-  film:true,dashfx:true,music:true,padSens:1,padDead:0.18,
+  film:true,dashfx:true,halftone:true,doubleRes:false,music:true,padSens:1,padDead:0.18,
   invertPad:true,invertTouch:true,invertMouse:false,mouseSens:1};
 var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
@@ -4908,6 +4930,8 @@ var setEls={post:document.getElementById('setPost'),
   blood:document.getElementById('setBlood'),
   film:document.getElementById('setFilm'),
   dashfx:document.getElementById('setDashFx'),
+  halftone:document.getElementById('setHalftone'),
+  doubleRes:document.getElementById('setDoubleRes'),
   music:document.getElementById('setMusic'),
   padSens:document.getElementById('setPadSens'),
   padDead:document.getElementById('setPadDead'),
@@ -4937,6 +4961,8 @@ function loadSettings(){
       SET.blood=parsed.blood!==false;
       SET.film=parsed.film!==false;
       SET.dashfx=parsed.dashfx!==false;
+      SET.halftone=parsed.halftone!==false;
+      SET.doubleRes=parsed.doubleRes===true;
       SET.music=parsed.music!==false;
       if(typeof parsed.padSens==='number')
         SET.padSens=clamp(parsed.padSens,0.4,2);
@@ -4962,7 +4988,7 @@ function syncSettingsUI(){
     if(setEls[k]){setEls[k].checked=SET[k];
       setEls[k].disabled=unavailable&&k!=='music';}
   });
-  ['invertPad','invertTouch','invertMouse'].forEach(function(k){
+  ['halftone','doubleRes','invertPad','invertTouch','invertMouse'].forEach(function(k){
     if(setEls[k])setEls[k].checked=SET[k];});
   if(setEls.mouseSens)setEls.mouseSens.value=SET.mouseSens;
   if(setEls.padSens)setEls.padSens.value=SET.padSens;
@@ -4984,6 +5010,8 @@ function setSetting(key,val){
   saveSettings();
   sfx('ui');
   if(['post','living','portal','fog','blood','film','dashfx'].indexOf(key)>=0&&anyShaderOn())initGL();
+  if(key==='halftone')applyHalftone(SET.halftone);
+  if(key==='doubleRes'){DOUBLE_RES=SET.doubleRes;applyView(VIEW_W,VIEW_H);}
   if(key==='music'&&AU.musicBus)
     AU.musicBus.gain.value=SET.music?0.42*AU.duck:0;
   syncSettingsUI();
@@ -5293,7 +5321,7 @@ function presentFrame(){
     setSetting(key,!!setEls[key].checked);
   });
 });
-['invertPad','invertTouch','invertMouse'].forEach(function(key){
+['halftone','doubleRes','invertPad','invertTouch','invertMouse'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('change',function(){
     setSetting(key,!!setEls[key].checked);
   });
@@ -5318,6 +5346,8 @@ if(panelEl){
   panelEl.addEventListener('mousedown',function(ev){ev.stopPropagation();});
 }
 loadSettings();
+applyHalftone(SET.halftone);
+if(SET.doubleRes){DOUBLE_RES=true;applyView(VIEW_W,VIEW_H);}
 syncSettingsUI();
 if(anyShaderOn())initGL();
 
@@ -5668,7 +5698,7 @@ window.CrystalVale={
   get depthBuf(){return depthBuf;},
   billboards:function(){return {count:bbCount,indices:bbIdx.slice(0,bbCount)};},
   setViewport:function(w,h){return applyView(w,h);},
-  view:function(){return {W:W,H:H,aspect:ASPECT,hfovDeg:HFOV,focal:FOCAL,
+  view:function(){return {W:W,H:H,aspect:ASPECT,hfovDeg:HFOV,focal:FOCAL,resScale:resScale(),
     horizon:HORIZON,canvasW:canvas.width,canvasH:canvas.height};},
   layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
   touchPlates:touchPlates,settingsHit:settingsHit,newValleyHit:newValleyHit,
@@ -5687,7 +5717,8 @@ window.CrystalVale={
   teleport:function(x,z){player.x=x;player.z=z;},
   settings:function(){return {post:SET.post,living:SET.living,
     portal:SET.portal,fog:SET.fog,blood:SET.blood,film:SET.film,
-    dashfx:SET.dashfx,music:SET.music,padSens:SET.padSens,
+    dashfx:SET.dashfx,halftone:SET.halftone,doubleRes:SET.doubleRes,
+    music:SET.music,padSens:SET.padSens,
     padDead:SET.padDead,invertPad:SET.invertPad,
     invertTouch:SET.invertTouch,invertMouse:SET.invertMouse,
     mouseSens:SET.mouseSens,

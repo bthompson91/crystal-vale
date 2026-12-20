@@ -878,8 +878,8 @@ ok(html.includes('type="checkbox" id="setPost"') &&
    html.includes('type="checkbox" id="setDashFx"') &&
    html.includes('type="checkbox" id="setMusic"'),
    'seven shader checkboxes plus soundtrack present');
-ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 10,
-   'settings checkboxes default checked in markup (8 packs + 2 invert)');
+ok((html.match(/type="checkbox" id="set\w+" checked/g) || []).length === 11,
+   'settings checkboxes default checked in markup (8 packs + halftone + 2 invert)');
 ok(html.includes("SETTINGS_KEY='crystalValeShaders4'") &&
    html.includes("'crystalValeShaders3'"),
    'settings key v4, older choices migrate, new packs default on');
@@ -3916,6 +3916,77 @@ function writePng(name, SCALE = 3) {
        CV.settings().padSens === 1,
        'mouse sensitivity clamps, stick sensitivity independent');
     CV.setSetting('mouseSens', 1);
+  }
+  // halftone grid toggle + double resolution option
+  {
+    const st = CV.settings();
+    ok(st.halftone === true && st.doubleRes === false,
+       'halftone defaults on, double resolution defaults off');
+    ok(html.includes('id="setHalftone" checked') &&
+       html.includes('id="setDoubleRes">') &&
+       html.includes('Halftone grid') &&
+       html.includes('Double resolution'),
+       'halftone and double resolution rows in settings markup');
+    CV.setViewport(1280, 720);
+    const base = CV.view();
+    const baseS = CV.layout().hud.s;
+    CV.setSetting('doubleRes', true);
+    const dbl = CV.view();
+    ok(Math.abs(dbl.W - base.W * 2) <= 2 &&
+       Math.abs(dbl.H - base.H * 2) <= 2 &&
+       dbl.resScale === 2 && dbl.canvasW === dbl.W &&
+       CV.buf32.length === dbl.W * dbl.H,
+       'double resolution doubles internal frame (' +
+       base.W + 'x' + base.H + ' to ' + dbl.W + 'x' + dbl.H + ')');
+    ok(CV.layout().hud.s === baseS * 2 &&
+       CV.layout().hud.u === 2 && CV.layout().menu.u === 2,
+       'HUD and menu scale with double resolution');
+    for (const [vw, vh] of [[393, 852], [1280, 720], [2560, 1080]]) {
+      CV.setViewport(vw, vh);
+      const v = CV.view(), lay = CV.layout();
+      const inside = bs => bs.every(b => b.x >= 0 && b.y >= 0 &&
+        b.x + b.w <= v.W && b.y + b.h <= v.H);
+      ok(inside(lay.hud.boxes) && inside(lay.menu.boxes) &&
+         v.W * v.H > 200000 && v.W * v.H <= 256000,
+         'double res layout inside frame at ' + vw + 'x' + vh +
+         ' (' + v.W + 'x' + v.H + ')');
+    }
+    CV.setViewport(1280, 720);
+    CV.start(); CV.render();
+    ok(new Set(CV.buf32).size >= 10,
+       'double resolution frame renders varied colours');
+    CV.setSetting('doubleRes', false);
+    const back = CV.view();
+    ok(back.W === base.W && back.H === base.H && back.resScale === 1,
+       'double resolution off restores base frame');
+    // halftone off: sky dot grid becomes solid bands
+    CV.start(); CV.player.pitch = 0; CV.render();
+    const rowCols = () => {
+      const counts = {};
+      for (let y = 0; y < 20; y++)
+        for (let x = 0; x < CV.W; x++) {
+          const c = CV.buf32[y * CV.W + x];
+          counts[c] = (counts[c] || 0) + 1;
+        }
+      return Math.max(...Object.values(counts)) / (20 * CV.W);
+    };
+    const onFrac = rowCols();
+    const onFrame = Uint32Array.from(CV.buf32);
+    CV.setSetting('halftone', false);
+    ok(CV.settings().halftone === false, 'halftone toggle off in SET');
+    CV.render();
+    let diff = 0;
+    for (let i = 0; i < CV.buf32.length; i++)
+      if (CV.buf32[i] !== onFrame[i]) diff++;
+    ok(diff > 500 && rowCols() >= onFrac - 0.02,
+       'halftone off removes dot grid (' + diff + ' px changed)');
+    CV.setSetting('halftone', true);
+    CV.render();
+    let diff2 = 0;
+    for (let i = 0; i < CV.buf32.length; i++)
+      if (CV.buf32[i] !== onFrame[i]) diff2++;
+    ok(CV.settings().halftone === true && diff2 < diff / 10,
+       'halftone back on restores dot grid');
   }
   // projectile vertical seek: uphill and downhill, no horizontal homing
   {

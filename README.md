@@ -197,7 +197,10 @@ Open `index.html`, or play the GitHub Pages build.
   Blood screen FX (procedural splatter on hits, harder on crits,
   decaying over seconds, low-health edge pulse, overheal glow),
   Film grain and grade (animated grain, slight barrel, contrast),
-  Dash speed lines (radial streaks on dash and double jump), and
+  Dash speed lines (radial streaks on dash and double jump),
+  Halftone grid (ordered dot shading in sky and terrain; off gives
+  solid bands), Double resolution (internal frame doubled each way,
+  HUD scales with it, heavier on battery, off by default), and
   Soundtrack (adaptive score, below). Each pack toggles on its own;
   HUD and crosshair stay crisp on the overlay.
   Opening settings pauses the game. With all three off the game is the

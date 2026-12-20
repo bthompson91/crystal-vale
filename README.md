@@ -186,9 +186,14 @@ Open `index.html`, or play the GitHub Pages build.
   death) pitched down half an octave with the octave-down voice
   blended under at 50% and a silly big reverb. Generated
   offline with Piper TTS, embedded in the page, mute-aware.
-- Settings (SETTINGS plate on the start and end screens, Esc, or P) has seven shader
-  checkboxes plus a Soundtrack toggle, all on by default, choices
-  remembered on the device (panel scrolls on short screens):
+  The voice sits on its own loud bus and ducks music and SFX
+  hard while it speaks, so it never gets lost in the mix.
+- Settings (SETTINGS plate on the start and end screens, Esc, or P) has a
+  Visual effects preset (None, Low, Medium, High; manual pack toggles
+  switch it to Custom), seven shader checkboxes plus a Soundtrack
+  toggle, all on by default, choices remembered on the device.
+  The panel scrolls internally with sticky CLOSE buttons top and
+  bottom, and tapping outside it closes it:
   Hell post FX (heat haze, glow, damage fringe, low-health vignette),
   Living sky and lava (smoke sky, flowing lava),
   Portal menu and win (portal backdrop, shard shockwave),
@@ -240,7 +245,8 @@ Open `index.html`, or play the GitHub Pages build.
   in quiet sections, no harps, amp and room processing baked in;
   drums are supplied kick, metal snare, open hat, monster snare
   and metal hit samples only, no MIDI kit or MIDI hats anywhere,
-  parallel compressed with big room, kick on chug accents;
+  parallel compressed with big room, kick and snare pushed up,
+kick on chug accents;
   supplied tom loop conformed from 72 BPM plays only in quiet
   sections, supplied grinder loop conformed from its true
   129.76 BPM, bar-sliced to the grid, comes in only in heavy

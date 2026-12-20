@@ -3367,6 +3367,28 @@ function bootFresh(storageData, glMode, search) {
     ok(!CV.announce('wakes'), 'mute gates announcer voice');
     CV.audio.setMuted(false);
   }
+  // announcer loud + hard duck, hard duck
+  {
+    actx.currentTime += 10;
+    ok(CV.announce('wakes'), 'announcer plays for duck test');
+    const vs = CV.voiceState();
+    ok(vs.gain >= 1.6 && vs.duckMusicFloor <= 0.16 &&
+       vs.duckSfxFloor <= 0.31,
+       'announcer gain ' + vs.gain + ', duck floors music ' +
+       vs.duckMusicFloor + ' sfx ' + vs.duckSfxFloor);
+    for (let i = 0; i < 30; i++) CV.audio.update(0.016);
+    const vs2 = CV.voiceState();
+    ok(vs2.duckMusic < 0.2 && vs2.duckSfx < 0.35 &&
+       CV.audio.state().sfxGain < 0.72 * 0.4,
+       'music and SFX duck hard while announcer speaks');
+    actx.currentTime += 10;
+    for (let i = 0; i < 120; i++) CV.audio.update(0.016);
+    const vs3 = CV.voiceState();
+    ok(vs3.duckMusic > 0.95 && vs3.duckSfx > 0.95,
+       'ducking releases after announcer ends');
+    ok(html.includes("playSfxClip('banner',1,0.35)"),
+       'banner sting ducked under voice');
+  }
   // real SFX samples: pistol and shotgun embedded, super at 0.75
   {
     ok(CV.sfxClips.includes('pistol') &&
@@ -3438,8 +3460,8 @@ function bootFresh(storageData, glMode, search) {
     const drumBuf = Buffer.from(
       block.match(/drums:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
     ok(createHash('sha256').update(drumBuf).digest('hex')
-         .startsWith('db587d19b423357c'),
-       'drum stem is supplied samples only, no MIDI kit hats');
+         .startsWith('34e2e9c120bbb59a'),
+       'drum stem supplied samples only, kick/snare pushed up');
     const grinderBuf = Buffer.from(
       block.match(/grinder:'([A-Za-z0-9+/=]+)'/)[1], 'base64');
     ok(createHash('sha256').update(grinderBuf).digest('hex')
@@ -3987,6 +4009,51 @@ function writePng(name, SCALE = 3) {
       if (CV.buf32[i] !== onFrame[i]) diff2++;
     ok(CV.settings().halftone === true && diff2 < diff / 10,
        'halftone back on restores dot grid');
+  }
+  // settings close + FX presets
+  {
+    ok(html.includes('id="settingsCloseTop"') &&
+       html.includes('id="settingsBackdrop"') &&
+       html.includes('#settingsHead{position:sticky') &&
+       html.includes('#settingsFoot{position:sticky') &&
+       html.includes('tap outside the panel closes settings') &&
+       !html.includes("panelEl.addEventListener('touchmove',function(ev){\n    ev.preventDefault()"),
+       'settings sticky CLOSE top/bottom, backdrop tap closes, panel scrolls');
+    CV.openSettings();
+    ok(CV.settings().open === true, 'settings opens');
+    CV.closeSettings();
+    ok(CV.settings().open === false, 'settings closes');
+  }
+  {
+    ok(html.includes('id="setPreset"') &&
+       html.includes('Visual effects'),
+       'FX preset select in settings markup');
+    CV.applyFxPreset('none');
+    let st = CV.settings();
+    ok(st.preset === 'none' && !st.post && !st.fog && !st.blood &&
+       !st.film && !st.dashfx && !st.halftone,
+       'preset None: all packs and halftone off');
+    CV.applyFxPreset('low');
+    st = CV.settings();
+    ok(st.preset === 'low' && st.halftone && st.post && !st.fog &&
+       !st.film && !st.dashfx,
+       'preset Low: halftone + post vignette only');
+    CV.applyFxPreset('medium');
+    st = CV.settings();
+    ok(st.preset === 'medium' && st.fog && st.blood && st.film &&
+       st.halftone && !st.dashfx && !st.portal,
+       'preset Medium: fog, blood, film, halftone');
+    const dr = st.doubleRes;
+    CV.applyFxPreset('high');
+    st = CV.settings();
+    ok(st.preset === 'high' && st.post && st.living && st.portal &&
+       st.fog && st.blood && st.film && st.dashfx && st.halftone &&
+       st.doubleRes === dr,
+       'preset High: all packs, double resolution not forced');
+    CV.setSetting('film', false);
+    ok(CV.settings().preset === 'custom',
+       'manual pack toggle switches preset to Custom');
+    CV.applyFxPreset('high');
   }
   // projectile vertical seek: uphill and downhill, no horizontal homing
   {

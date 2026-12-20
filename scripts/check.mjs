@@ -3897,6 +3897,25 @@ function writePng(name, SCALE = 3) {
     ok(html.includes("'pad'") && html.includes("'touch'") &&
        html.includes("'mouse'"),
        'pad touch mouse look paths pass their source');
+    // mouse sensitivity slider, independent of stick
+    ok(CV.settings().mouseSens === 1 &&
+       html.includes('id="setMouseSens"'),
+       'mouse sensitivity defaults 1, slider in settings');
+    CV.setSetting('mouseSens', 2);
+    CV.player.pitch = 0;
+    const yaw0 = CV.player.yawRaw;
+    CV.applyLook(100, 0, 0.0021, 0, 'mouse');
+    ok(Math.abs((CV.player.yawRaw - yaw0) - 0.42) < 1e-9,
+       'mouse sensitivity scales mouse look');
+    CV.player.pitch = 0;
+    CV.applyLook(0, 10, 0.01, 0, 'pad');
+    ok(Math.abs(CV.player.pitch - 0.1) < 1e-9,
+       'mouse sensitivity does not affect stick look');
+    CV.setSetting('mouseSens', 99);
+    ok(CV.settings().mouseSens === 2 &&
+       CV.settings().padSens === 1,
+       'mouse sensitivity clamps, stick sensitivity independent');
+    CV.setSetting('mouseSens', 1);
   }
   // projectile vertical seek: uphill and downhill, no horizontal homing
   {

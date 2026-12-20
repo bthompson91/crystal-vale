@@ -29,7 +29,8 @@ Open `index.html`, or play the GitHub Pages build.
   Start begins from the menu. Touch plates hide while a controller
   is active. Look sensitivity and deadzone are in Settings.
   Invert look is separate per input in Settings: right stick and
-  touch drag default inverted, mouse defaults normal.
+  touch drag default inverted, mouse defaults normal. Mouse
+  sensitivity has its own slider, separate from stick.
 - Stick and touch look pitch is limited to 10 degrees up or down
   and recentres to level fast as soon as you stop pushing up or
   down. Mouse look pitch is near-unlimited (85 degrees) and stays

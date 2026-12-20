@@ -102,6 +102,8 @@
     <span>Invert touch look<small>Drag down to look up</small></span></label>
   <label class="setRow"><input type="checkbox" id="setInvertMouse">
     <span>Invert mouse look<small>Mouse down to look up</small></span></label>
+  <label class="setRow"><span>Mouse sensitivity<small>Independent of stick</small></span>
+    <input type="range" id="setMouseSens" min="0.4" max="2" step="0.1" value="1"></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
   <button id="settingsClose" type="button">CLOSE</button>
 </div>
@@ -1076,6 +1078,7 @@ var PITCH_MAX=Math.PI/18,MOUSE_PITCH_MAX=85*Math.PI/180;
 function applyLook(dx,dy,sx,sy,src){
   /* invert look per input, independent: right stick and touch
      default inverted, mouse default normal */
+  if(src==='mouse'&&typeof SET!=='undefined')sx*=SET.mouseSens;
   if(typeof SET!=='undefined'&&
      ((src==='pad'&&SET.invertPad)||
       (src==='touch'&&SET.invertTouch)||
@@ -4894,7 +4897,7 @@ function drawMenu(){
    the default-off era does not override the new defaults. */
 var SET={post:true,living:true,portal:true,fog:true,blood:true,
   film:true,dashfx:true,music:true,padSens:1,padDead:0.18,
-  invertPad:true,invertTouch:true,invertMouse:false};
+  invertPad:true,invertTouch:true,invertMouse:false,mouseSens:1};
 var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
 var gl=null,glProg=null,glTex=null,glDepthTex=null,glUni={},glState='off',glShown=false;
@@ -4910,7 +4913,8 @@ var setEls={post:document.getElementById('setPost'),
   padDead:document.getElementById('setPadDead'),
   invertPad:document.getElementById('setInvertPad'),
   invertTouch:document.getElementById('setInvertTouch'),
-  invertMouse:document.getElementById('setInvertMouse')};
+  invertMouse:document.getElementById('setInvertMouse'),
+  mouseSens:document.getElementById('setMouseSens')};
 var padNoteEl=document.getElementById('padNote');
 var panelEl=document.getElementById('settingsPanel');
 var noteEl=document.getElementById('shaderNote');
@@ -4941,6 +4945,8 @@ function loadSettings(){
       SET.invertPad=parsed.invertPad!==false;
       SET.invertTouch=parsed.invertTouch!==false;
       SET.invertMouse=parsed.invertMouse===true;
+      if(typeof parsed.mouseSens==='number')
+        SET.mouseSens=clamp(parsed.mouseSens,0.4,2);
     }
   }catch(e){}
 }
@@ -4958,6 +4964,7 @@ function syncSettingsUI(){
   });
   ['invertPad','invertTouch','invertMouse'].forEach(function(k){
     if(setEls[k])setEls[k].checked=SET[k];});
+  if(setEls.mouseSens)setEls.mouseSens.value=SET.mouseSens;
   if(setEls.padSens)setEls.padSens.value=SET.padSens;
   if(setEls.padDead)setEls.padDead.value=SET.padDead;
   if(padNoteEl)padNoteEl.textContent=(typeof PAD!=='undefined'&&PAD.connected)?
@@ -4971,7 +4978,7 @@ function syncSettingsUI(){
 }
 function setSetting(key,val){
   if(!(key in SET))return false;
-  if(key==='padSens')SET[key]=clamp(+val||1,0.4,2);
+  if(key==='padSens'||key==='mouseSens')SET[key]=clamp(+val||1,0.4,2);
   else if(key==='padDead')SET[key]=clamp(+val||0.18,0.05,0.4);
   else SET[key]=!!val;
   saveSettings();
@@ -5291,7 +5298,7 @@ function presentFrame(){
     setSetting(key,!!setEls[key].checked);
   });
 });
-['padSens','padDead'].forEach(function(key){
+['padSens','padDead','mouseSens'].forEach(function(key){
   if(setEls[key])setEls[key].addEventListener('input',function(){
     setSetting(key,+setEls[key].value);
   });
@@ -5683,6 +5690,7 @@ window.CrystalVale={
     dashfx:SET.dashfx,music:SET.music,padSens:SET.padSens,
     padDead:SET.padDead,invertPad:SET.invertPad,
     invertTouch:SET.invertTouch,invertMouse:SET.invertMouse,
+    mouseSens:SET.mouseSens,
     padConnected:PAD.connected,padActive:PAD.active,
     open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},

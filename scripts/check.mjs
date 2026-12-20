@@ -299,7 +299,7 @@ for (const [name, vw, vh, fovLo, fovHi] of aspects) {
     ok(ms && mn && es && en && !overlaps(ms, mn) && !overlaps(es, en),
        name + ' SETTINGS plate beside/under NEW VALLEY, no overlap');
     ok(boxesInside([ms, es], v.W, v.H) &&
-       html.includes("if(G.mode!=='playing')return; /* menu/end plates stay clear */"),
+       html.includes("if(G.mode!=='playing'||PAD.active)return;"),
        name + ' SETTINGS inside frame, touch plates hidden on menu/end');
   }
   CV.render();
@@ -3150,15 +3150,24 @@ function bootFresh(storageData, glMode, search) {
   const far = CV.audio.panGain(CV.player.x, CV.player.z - 80);
   const near = CV.audio.panGain(CV.player.x, CV.player.z - 4);
   ok(left.pan < -0.5 && right.pan > 0.5, 'pan left/right by facing');
-  ok(far.gain < near.gain && far.gain >= 0.12,
-     'distance attenuation with floor');
+  ok(far.gain === 0 && near.gain > 0.5,
+     'aggressive attenuation, silent past 48u');
+  const gAt = d => CV.audio.panGain(CV.player.x, CV.player.z - d).gain;
+  ok(Math.abs(gAt(5) - 0.465) < 0.01 && Math.abs(gAt(10) - 0.264) < 0.01 &&
+     Math.abs(gAt(20) - 0.116) < 0.01 && Math.abs(gAt(40) - 0.026) < 0.01,
+     'falloff gains 5/10/20/40u: ' +
+     [5, 10, 20, 40].map(d => gAt(d).toFixed(3)).join('/'));
+  const ast = CV.audio.state();
+  ok(ast.sfxGain === 0.72 && ast.compRatio === 16 &&
+     ast.compThreshold === -18,
+     'sfx bus 0.72, master limiter 16:1 at -18dB');
   // voice cap: footsteps capped, priority hurt still gets through
   actx.currentTime += 100;
   for (let i = 0; i < 80; i++) CV.sfx('step');
   const capped = CV.audio.state().voices;
   const oscBefore = counts.osc || 0;
   CV.sfx('crit');
-  ok(capped <= 20 && (counts.osc || 0) > oscBefore,
+  ok(capped <= 12 && (counts.osc || 0) > oscBefore,
      'voice cap holds (' + capped + '), crit priority passes');
   // scheduler emits on the 16th grid, layers by intensity
   actx.currentTime += 100;
@@ -3577,7 +3586,11 @@ function bootFresh(storageData, glMode, search) {
      'shard 5: one dash charge');
   CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
   ok(CV.player.dashCharges === 0 && CV.player.dashT > 0,
-     'shard 5 dash spends the only charge');
+     'shard 5 dash spends the only charge (charges ' +
+     CV.player.dashCharges + ' dashT ' + CV.player.dashT +
+     ' dashWas ' + CV.player.dashWas + ' bounceT ' + CV.G.bounceT +
+     ' pos ' + CV.player.x.toFixed(1) + ',' + CV.player.z.toFixed(1) +
+     ' yaw ' + CV.player.yaw.toFixed(2) + ')');
   for (let i = 0; i < 14; i++) CV.update(1 / 60);
   CV.keys['shift'] = true; CV.update(1 / 60); CV.keys['shift'] = false;
   ok(CV.player.dashT <= 0, 'shard 5 second dash blocked, no charge');
@@ -3741,6 +3754,151 @@ function writePng(name, SCALE = 3) {
   writeFileSync(join(root, 'screenshots', name), png);
   console.log('info - wrote screenshots/' + name, png.length, 'bytes');
 }
+  // controller: deadzone curve, mapping, edge trigger, semi-auto
+  {
+    ok(CV.padDead(0.1) === 0 && CV.padDead(-0.1) === 0 &&
+       CV.padDead(1) === 1 && CV.padDead(0.6) > 0 &&
+       CV.padDead(0.6) < 0.51,
+       'pad deadzone zeroes drift, curve softens mid stick');
+    const fakePad = (axes, pressed) => ({
+      id: 'Fake Pad', connected: true, axes,
+      buttons: Array.from({ length: 17 }, (_, i) => ({
+        pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 })),
+    });
+    CV.G.mode = 'menu';
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [0]));
+    ok(CV.G.mode === 'playing' && CV.pad.connected,
+       'pad A starts game from menu, controller connected');
+    aiReset(); CV.switchWeapon(0); CV.G.fireT = 0; CV.G.reloadT = 0;
+    const pa0 = CV.G.ammo;
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [7]));
+    ok(CV.G.ammo === pa0 - 1, 'pad RT edge fires pistol once');
+    CV.G.fireT = 0;
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [7]));
+    CV.update(0.016);
+    ok(CV.G.ammo === pa0 - 1,
+       'pad RT held does not auto fire semi-auto pistol');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], []));
+    CV.G.fireT = 0;
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [7]));
+    ok(CV.G.ammo === pa0 - 2, 'pad RT re-press fires again');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], []));
+    CV.grantWeapon(1); CV.switchWeapon(0); CV.G.fireT = 0;
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [5]));
+    ok(CV.curWeapon() === 1, 'pad RB cycles weapon next');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], []));
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [4]));
+    ok(CV.curWeapon() === 0, 'pad LB cycles weapon prev');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], []));
+    CV.pollGamepad(0.016, fakePad([0.9, -0.9, 0, 0], [0]));
+    ok(CV.pad.moveX > 0.5 && CV.pad.moveY < -0.5 && CV.pad.jump,
+       'pad left stick moves, A is jump');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [1]));
+    ok(CV.pad.dash, 'pad B is dash');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [6]));
+    ok(CV.pad.dash, 'pad LT is dash');
+    CV.setTouchUI(true);
+    ok(CV.touchPlates().length > 0, 'touch plates show on touch');
+    CV.pollGamepad(0.016, fakePad([0.9, 0, 0, 0], []));
+    ok(CV.pad.active && CV.touchPlates().length === 0,
+       'touch plates hidden while controller active');
+    CV.setTouchUI(true);
+    ok(!CV.pad.active && CV.touchPlates().length > 0,
+       'touch brings plates back');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [9]));
+    ok(CV.settings().open, 'pad Start opens settings');
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], []));
+    CV.pollGamepad(0.016, fakePad([0, 0, 0, 0], [9]));
+    ok(!CV.settings().open, 'pad Start closes settings');
+    CV.setSetting('padSens', 1.5); CV.setSetting('padDead', 0.25);
+    ok(CV.settings().padSens === 1.5 && CV.settings().padDead === 0.25,
+       'pad sensitivity and deadzone settings persist in SET');
+    CV.setSetting('padSens', 1); CV.setSetting('padDead', 0.18);
+    ok(html.includes('gamepadconnected') &&
+       html.includes('navigator.getGamepads'),
+       'gamepad connect events and polling present');
+    CV.pad.active = false; CV.pad.connected = false;
+    CV.pad.jump = CV.pad.dash = CV.pad.fire = false;
+    CV.pad.moveX = CV.pad.moveY = 0; CV.pad.prev = [];
+  }
+  // look pitch: 30 degree clamp, smooth recentre to level
+  {
+    aiReset();
+    CV.player.pitch = 0;
+    CV.applyLook(0, -10000, 0.01);
+    ok(Math.abs(CV.player.pitch - CV.pitchMax) < 1e-9 &&
+       Math.abs(CV.pitchMax - Math.PI / 6) < 1e-9,
+       'pitch clamps at 30 degrees up');
+    CV.applyLook(0, 20000, 0.01);
+    ok(Math.abs(CV.player.pitch + CV.pitchMax) < 1e-9,
+       'pitch clamps at 30 degrees down');
+    CV.player.pitch = CV.pitchMax; CV.player.lookIdle = 9;
+    CV.update(0.016);
+    const p1 = CV.player.pitch;
+    ok(p1 > 0 && p1 < CV.pitchMax, 'pitch recentres smoothly, no snap');
+    for (let i = 0; i < 240; i++) CV.update(0.016);
+    ok(Math.abs(CV.player.pitch) < 0.01,
+       'pitch recentres to level when left alone');
+    CV.player.pitch = 0.4; CV.player.lookIdle = 0;
+    CV.update(0.016);
+    ok(CV.player.pitch === 0.4,
+       'pitch holds briefly while look input is fresh');
+    CV.player.pitch = 0;
+    ok(html.includes('applyLook(ev.movementX,ev.movementY') &&
+       html.includes('applyLook(t.clientX-lookLx,t.clientY-lookLy'),
+       'mouse and touch drag both drive pitch');
+  }
+  // projectile vertical seek: uphill and downhill, no horizontal homing
+  {
+    aiReset();
+    let up = null, down = null;
+    for (let z = 30; z < 200 && (!up || !down); z += 3)
+      for (let x = 30; x < 226; x += 3) {
+        const h0 = CV.heightAt(x, z), h1 = CV.heightAt(x, z - 18);
+        if (!up && h1 - h0 > 2.5) up = { x, z };
+        if (!down && h0 - h1 > 2.5) down = { x, z };
+      }
+    ok(!!up && !!down, 'found uphill and downhill seek test spots');
+    const seekShot = (spot) => {
+      aiReset();
+      CV.teleport(spot.x, spot.z);
+      CV.setYaw(0); CV.player.pitch = 0;
+      const e = CV.enemies[0];
+      e.alive = true; e.hp = 99; e.x = spot.x; e.z = spot.z - 18;
+      e.homeX = e.x; e.homeZ = e.z; e.state = 'idle';
+      CV.pshots.length = 0;
+      CV.spawnPshot('rocket', 28);
+      return { f: CV.pshots[0], e };
+    };
+    if (up) {
+      const { f, e } = seekShot(up);
+      const ty = CV.heightAt(e.x, e.z) + 1.1;
+      ok(f.vy > 1 && f.seek === e,
+         'rocket vy seeks up to enemy level uphill (vy ' +
+         f.vy.toFixed(2) + ')');
+      const vx0 = f.vx, vz0 = f.vz, y0 = f.y;
+      for (let i = 0; i < 20 && CV.pshots.length; i++)
+        CV.updateWeapons(0.016);
+      ok(f.y > y0 && f.vx === vx0 && f.vz === vz0,
+         'rocket climbs toward target height, no horizontal homing');
+      ok(Math.abs(f.y - ty) < Math.abs(y0 - ty),
+         'rocket closes on uphill enemy height');
+    }
+    if (down) {
+      const { f, e } = seekShot(down);
+      ok(f.vy < -1 && f.seek === e,
+         'rocket vy seeks down to enemy level downhill (vy ' +
+         f.vy.toFixed(2) + ')');
+      const y0 = f.y;
+      for (let i = 0; i < 20 && CV.pshots.length; i++)
+        CV.updateWeapons(0.016);
+      ok(f.y < y0, 'rocket descends toward downhill enemy height');
+    }
+    aiReset(); CV.pshots.length = 0; CV.player.pitch = 0;
+    CV.spawnPshot('plasma', 48);
+    ok(CV.pshots[0].vy === 0 && !CV.pshots[0].seek,
+       'no enemy in cone: projectile flies level at zero pitch');
+  }
 // tall phone gameplay + menu, ultrawide gameplay
 CV.newValley(1337);
 CV.setViewport(393, 852);

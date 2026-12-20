@@ -23,6 +23,15 @@ Open `index.html`, or play the GitHub Pages build.
   M to mute.
 - Touch: left stick to move, drag right side to look, FIRE, JUMP, DASH
   and WEAPON buttons.
+- Controller (Bluetooth on phone, or desktop): left stick move, right
+  stick look, RT fire, LT or B dash, A jump, X reload, Y or LB/RB
+  cycle weapons, dpad cycle, Start settings, Back new valley. A or
+  Start begins from the menu. Touch plates hide while a controller
+  is active. Look sensitivity and deadzone are in Settings.
+- Look pitch is limited to 30 degrees up or down and recentres to
+  level smoothly when you stop looking up or down. Rockets, plasma
+  and Soul Cannon shots seek up or down to enemy height, so hills
+  do not eat your shots. No sideways homing.
 - Jumping goes higher and launches you forwards a little, even from
   a standstill. Strafe as you jump and the launch carries sideways
   too. Press jump again in midair to double jump, with its own
@@ -247,7 +256,9 @@ open hi-hat on every quarter beat, hella distorted parallel blend. Kick hits exa
   in flight, recent damage and low health, crossfading over bars.
   Menu is a low drone; win and death have stingers. M mutes
   everything, the Soundtrack checkbox turns music off only. Enemy
-  sounds pan and fade with distance.
+  sounds pan and fade hard with distance (silent past 48 units),
+  so far fights stay quiet on a phone speaker. A master limiter
+  and a lower SFX bus keep stacked sounds in check.
 
 ## Check
 

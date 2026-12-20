@@ -63,6 +63,9 @@
   #nub{position:absolute;left:32px;top:32px;width:40px;height:40px;
     background:transparent}
   body.touch .tbtn{display:flex}
+  body.pad .tbtn,body.pad #stick{display:none!important}
+  .setRow input[type=range]{width:130px;height:30px;flex:0 0 130px;
+    accent-color:#e8540c;touch-action:pan-y}
   body.touch #stick{display:block;opacity:0}
 </style>
 </head>
@@ -89,6 +92,10 @@
     <span>Dash speed lines<small>Radial streaks on dash and double jump</small></span></label>
   <label class="setRow"><input type="checkbox" id="setMusic" checked>
     <span>Soundtrack<small>Adaptive score, quiet to combat</small></span></label>
+  <label class="setRow"><span>Controller look<small id="padNote">No controller yet. Pair one, then press a button.</small></span>
+    <input type="range" id="setPadSens" min="0.4" max="2" step="0.1" value="1"></label>
+  <label class="setRow"><span>Controller deadzone<small>Stick drift guard</small></span>
+    <input type="range" id="setPadDead" min="0.05" max="0.4" step="0.01" value="0.18"></label>
   <p id="shaderNote">Shaders are unavailable on this device. The plain game still runs.</p>
   <button id="settingsClose" type="button">CLOSE</button>
 </div>
@@ -941,7 +948,7 @@ var G={mode:'menu',time:0,timer:0,kills:0,got:0,health:100,ammo:8,mag:8,tick:0,
   muted:false,menuYaw:0,bob:0,paused:false,shock:9,invulnT:0,stillT:0,
   lightningT:6,flash:0,flashT:9,thunderT:-1,strikes:0,thunders:0,
   blood:0,critFx:0,dashFx:0,speedBoostT:0,slowT:0,slowMul:1,slowMax:0.8,lockLeft:0,lockTotal:0,bounceT:0,bounceCool:0,hitstop:0,gloryInvulnT:0};
-var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,
+var player={x:SPAWN.x,z:SPAWN.z,yOff:0,vy:0,grounded:true,yawRaw:-0.42,yaw:0,pitch:0,lookIdle:9,
   lvx:0,lvz:0,airJumps:0,jumpWas:false,vx:0,vz:0,
   dashT:0,dashCool:0,dashCharges:1,dvx:0,dvz:0,dashWas:false,padAir:false};
   /* lvx/lvz: jump launch velocity, decays in air and on landing.
@@ -1055,13 +1062,25 @@ function syncDashBtn(){
   dashBtnEl.textContent=dashMax()>1?'DASH '+player.dashCharges:'DASH';
 }
 function snappedYaw(){return Math.round(player.yawRaw/YAW_STEP)*YAW_STEP;}
+/* look pitch: 30 degrees up or down max, smooth recentre to
+   level after 0.6s with no look input (mouse, touch, stick) */
+var PITCH_MAX=Math.PI/6;
+function applyLook(dx,dy,sx,sy){
+  player.yawRaw+=dx*sx;
+  if(dy)player.pitch=clamp(player.pitch-dy*(sy||sx),-PITCH_MAX,PITCH_MAX);
+  if(dx||dy)player.lookIdle=0;
+}
+function horizonY(){
+  if(G.mode==='menu')return HORIZON;
+  return HORIZON+Math.tan(player.pitch)*FOCAL;
+}
 function resetRun(){
   player.x=SPAWN.x;player.z=SPAWN.z;player.yOff=0;player.vy=0;
   player.lvx=0;player.lvz=0;player.grounded=true;
   player.airJumps=0;player.jumpWas=false;
   player.dashT=0;player.dashCool=0;player.dashCharges=1;player.dvx=0;player.dvz=0;
   player.dashWas=false;syncDashBtn();
-  player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw(); /* face first shard */
+  player.yawRaw=SPAWN_YAW;player.yaw=snappedYaw();player.pitch=0;player.lookIdle=9; /* face first shard */
   G.health=100;G.ammo=G.mag;G.kills=0;G.got=0;G.timer=0;
   G.reloadT=0;G.fireT=0;G.hurt=0;G.lavaAcc=0;G.overAcc=0;G.regenAcc=0;G.sinceHurt=99;G.toast='';G.toastT=0;
   G.invulnT=0;G.stillT=0;G.shock=9;G.blood=0;G.critFx=0;G.dashFx=0;
@@ -1279,7 +1298,7 @@ function playSfxClip(key,rate,vol,pan,gainMul){
   if(!AC||!AU.ready||G.muted||!sfxBufs[key])return false;
   if(key==='scream'){
     /* voice cap: horde deaths do not stack scream spam */
-    if(screamVoices>=2||AC.currentTime-screamLast<0.25)return true;
+    if(screamVoices>=1||AC.currentTime-screamLast<0.4)return true;
     screamLast=AC.currentTime;screamVoices++;
   }
   try{
@@ -1423,17 +1442,21 @@ function audioPanGain(x,z){
   var dx=x-player.x,dz=z-player.z,dist=Math.sqrt(dx*dx+dz*dz);
   var ang=Math.atan2(dx,-dz);
   var rel=Math.atan2(Math.sin(ang-player.yaw),Math.cos(ang-player.yaw));
-  return {pan:clamp(Math.sin(rel),-1,1)*0.85,
-    gain:clamp(14/(14+dist),0.12,1),dist:dist};
+  /* aggressive distance falloff: phone speaker taming, far
+     enemies/fireballs/deaths/explosions drop fast, silent past
+     48u with a taper from 36u; own sounds pass no coords, gain 1 */
+  var g=Math.pow(12/(12+dist),2.2);
+  if(dist>36)g*=Math.max(0,(48-dist)/12);
+  return {pan:clamp(Math.sin(rel),-1,1)*0.85,gain:g,dist:dist};
 }
 function pruneVoices(now){
   AU.voices=AU.voices.filter(function(v){return v.end>now;});
 }
 function voiceOk(prio,now){
   pruneVoices(now);
-  if(AU.voices.length>=42&&prio<3)return false;
-  if(AU.voices.length>=28&&prio<2)return false;
-  if(AU.voices.length>=18&&prio<1)return false;
+  if(AU.voices.length>=24&&prio<3)return false;
+  if(AU.voices.length>=16&&prio<2)return false;
+  if(AU.voices.length>=10&&prio<1)return false;
   return true;
 }
 function regVoice(end,prio){
@@ -1452,14 +1475,14 @@ function initAudioWith(ctx,manual){
   try{
     AC=ctx;AU.manual=!!manual;
     var comp=AC.createDynamicsCompressor();
-    comp.threshold.value=-14;comp.knee.value=18;comp.ratio.value=8;
-    comp.attack.value=0.003;comp.release.value=0.24;
+    comp.threshold.value=-18;comp.knee.value=12;comp.ratio.value=16;
+    comp.attack.value=0.001;comp.release.value=0.18;AU.comp=comp;
     comp.connect(AC.destination);
     AU.master=AC.createGain();AU.master.gain.value=G.muted?0:0.9;
     AU.master.connect(comp);
     AU.musicBus=AC.createGain();AU.musicBus.gain.value=0.5;
     AU.musicBus.connect(AU.master);
-    AU.sfxBus=AC.createGain();AU.sfxBus.gain.value=0.9;
+    AU.sfxBus=AC.createGain();AU.sfxBus.gain.value=0.72;
     AU.sfxBus.connect(AU.master);
     var lp=AC.createBiquadFilter();lp.type='lowpass';
     lp.frequency.value=3200;lp.Q.value=0.8; /* cabinet top, pick bite */
@@ -1615,6 +1638,7 @@ function sfx(name,x,z){
   AU.lastSfx[name]=AC?AC.currentTime:0;
   if(!AC||!AU.ready||G.muted)return;
   var pg=audioPanGain(x,z),pan=pg.pan,gain=pg.gain;
+  if(x!==undefined&&x!==null&&gain<=0)return; /* out of earshot */
   var t=AC.currentTime,r=0.94+Math.random()*0.12;
   var ph=PLACEHOLDER_MAP[name];
   if(ph&&playSfxClip(ph[0],ph[1]*(0.96+Math.random()*0.08),ph[2],pan,gain)){
@@ -1768,7 +1792,7 @@ function sfx(name,x,z){
     addHeat(0.35);
   }else if(name==='thunder'){
     /* real thunder, random pitch each strike */
-    if(playSfxClip('thunder',0.8+Math.random()*0.45,0.9))return;
+    if(playSfxClip('thunder',0.8+Math.random()*0.45,0.55))return;
     N(0.16,0.4,5200,900,'highpass',{prio:2});
     N(1.5,0.5,420,60,'lowpass',{attack:0.05,prio:2});
     T(52,28,1.4,'sine',0.4,{prio:2});
@@ -2288,12 +2312,37 @@ function startReload(){
   if(ammoPool.bullets<=0)return;
   G.reloadT=1.4;sfx('reload'); /* scarce: slower reload */
 }
+/* vertical aim assist: player projectiles (rocket, plasma,
+   soul) pitch toward the nearest enemy height in the aim cone,
+   terrain height included. No horizontal homing. Hitscan
+   unchanged. Baseline vy follows look pitch. */
+function pshotTarget(){
+  var best=null,bd=1e9;
+  enemies.forEach(function(e){
+    if(!e.alive)return;
+    var dx=e.x-player.x,dz=e.z-player.z;
+    var dist=Math.sqrt(dx*dx+dz*dz);
+    if(dist<3||dist>70||dist>=bd)return;
+    var ea=Math.atan2(dx,-dz);
+    var diff=Math.atan2(Math.sin(ea-player.yaw),Math.cos(ea-player.yaw));
+    var tol=Math.atan2(2.4,Math.max(3,dist))+0.14;
+    if(Math.abs(diff)>tol)return;
+    best=e;bd=dist;
+  });
+  return best?{e:best,dist:bd}:null;
+}
 function spawnPshot(kind,speed){
   var eyeY=heightAt(player.x,player.z)+1.55+player.yOff;
+  var vy=Math.tan(player.pitch)*speed,tgt=pshotTarget();
+  if(tgt){
+    var ty=heightAt(tgt.e.x,tgt.e.z)+1.1;
+    vy=clamp((ty-eyeY)/(tgt.dist/speed),-0.6*speed,0.6*speed);
+  }
   pshots.push({kind:kind,x:player.x+Math.sin(player.yaw)*0.8,
     y:eyeY,z:player.z-Math.cos(player.yaw)*0.8,
-    vx:Math.sin(player.yaw)*speed,vy:0,
-    vz:-Math.cos(player.yaw)*speed,life:4});
+    vx:Math.sin(player.yaw)*speed,vy:vy,
+    vz:-Math.cos(player.yaw)*speed,life:4,
+    seek:tgt?tgt.e:null});
 }
 /* glory kill: staggered enemy within 3.2u, fire or F/V finishes
    it. Lunge in, 0.15s hitstop, gore burst, 0.5s i-frames,
@@ -2435,8 +2484,16 @@ function updatePshots(dt){
     var speed=Math.hypot(f.vx,f.vz);
     var steps=Math.max(1,Math.ceil(speed*dt/0.45));
     var dead=f.life<=0;
+    if(f.seek&&f.seek.alive){
+      var sdx=f.seek.x-f.x,sdz=f.seek.z-f.z;
+      var sd=Math.sqrt(sdx*sdx+sdz*sdz);
+      var sty=heightAt(f.seek.x,f.seek.z)+1.1;
+      var want=clamp((sty-f.y)/Math.max(0.12,sd/Math.max(1,speed)),
+        -0.6*speed,0.6*speed);
+      f.vy+=clamp(want-f.vy,-90*dt,90*dt);
+    }
     for(var st=0;st<steps&&!dead;st++){
-      f.x+=f.vx*dt/steps;f.z+=f.vz*dt/steps;
+      f.x+=f.vx*dt/steps;f.z+=f.vz*dt/steps;f.y+=f.vy*dt/steps;
       if(f.x<2||f.z<2||f.x>MAP-2||f.z>MAP-2){dead=true;break;}
       if(f.y<heightAt(f.x,f.z)+0.15){dead=true;break;}
       for(var tj=0;tj<trees.length;tj++){
@@ -2449,7 +2506,8 @@ function updatePshots(dt){
         var e=enemies[ei];
         if(!e.alive)continue;
         var edx=f.x-e.x,edz=f.z-e.z;
-        if(edx*edx+edz*edz<1.7){
+        if(edx*edx+edz*edz<1.7&&
+           Math.abs(f.y-(heightAt(e.x,e.z)+1.1))<1.9){
           if(f.kind==='plasma')
             damageEnemy(e,2,{fromX:f.x-f.vx*0.1,fromZ:f.z-f.vz*0.1,
               chipKey:++shotSeq});
@@ -3477,6 +3535,11 @@ function update(dt){
     }}
   if(keys['arrowleft'])player.yawRaw-=dt*2.4;
   if(keys['arrowright'])player.yawRaw+=dt*2.4;
+  player.lookIdle+=dt;
+  if(player.lookIdle>0.6&&player.pitch!==0){
+    player.pitch*=Math.exp(-2.2*dt);
+    if(Math.abs(player.pitch)<0.001)player.pitch=0;
+  }
   player.yaw=snappedYaw();
   var fwd=0,str=0;
   if(keys['w']||keys['arrowup'])fwd+=1;
@@ -3484,6 +3547,7 @@ function update(dt){
   if(keys['a'])str-=1;
   if(keys['d'])str+=1;
   if(stickVec.active){str+=stickVec.x;fwd-=stickVec.y;}
+  if(PAD.active){str+=PAD.moveX;fwd-=PAD.moveY;}
   var mag=Math.sqrt(fwd*fwd+str*str);
   if(mag>1){fwd/=mag;str/=mag;mag=1;}
   if(mag<0.05)G.stillT+=dt;else G.stillT=0;
@@ -3513,7 +3577,7 @@ function update(dt){
      jump does not fire it), vy 7.6 plus a 3.2 u/s launch refresh,
      particle burst and a higher sound. Landing resets it. Leaving
      the ground without jumping keeps the double jump available. */
-  var jumpIn=!!(keys[' ']||jumpHeld);
+  var jumpIn=!!(keys[' ']||jumpHeld||PAD.jump);
   var jumpPressed=jumpIn&&!player.jumpWas;
   player.jumpWas=jumpIn;
   if(player.grounded)player.airJumps=0;
@@ -3535,7 +3599,7 @@ function update(dt){
      Direction is move input, else facing. Ground and air, gravity
      softened while air dashing, brief i-frames via damagePlayer.
      Shift or DASH button, edge fired. */
-  var dashIn=!!(keys['shift']||dashHeld);
+  var dashIn=!!(keys['shift']||dashHeld||PAD.dash);
   var dashPressed=dashIn&&!player.dashWas;
   player.dashWas=dashIn;
   if(dashPressed&&player.dashCharges>0&&player.dashT<=0){
@@ -3877,20 +3941,21 @@ function render(){
     yaw=player.yaw;
   }
   depthBuf.fill(1e9);
-  buf32.fill(PAL32[12],(HORIZON+8)*W); /* no stale pixels below sky */
+  var HOR=Math.round(horizonY());
+  buf32.fill(PAL32[12],clamp(HOR+8,0,H)*W); /* no stale pixels below sky */
   var fx=Math.sin(yaw),fz=-Math.cos(yaw);
   var rx=Math.cos(yaw),rz=Math.sin(yaw);
   var sunYaw=-0.85;
   /* sky bands + ridge silhouette + sun + clouds */
   var sunDiff=Math.atan2(Math.sin(sunYaw-yaw),Math.cos(sunYaw-yaw));
-  var sunX=W/2+Math.tan(sunDiff)*FOCAL,sunY=Math.round(H*0.2);
+  var sunX=W/2+Math.tan(sunDiff)*FOCAL,sunY=Math.round(H*0.2)+(HOR-HOR);
   var ridgeAmp=clamp(H/180,0.65,1.35);
   for(var x=0;x<W;x++){
     var a=yaw+COL_OFF[x];
-    var ridgeTop=HORIZON-(12+13*Math.abs(Math.sin(a*4.5+1.3))
+    var ridgeTop=HOR-(12+13*Math.abs(Math.sin(a*4.5+1.3))
       +7*Math.abs(Math.sin(a*11+0.5))+3*Math.sin(a*23+2.1))*ridgeAmp;
     var xd=x&3;
-    for(var y=0;y<HORIZON+8;y++){
+    for(var y=0;y<HOR+8;y++){
       var col;
       if(y>=ridgeTop)col=(y>ridgeTop+9&&BAYER[(y&3)*4+xd]<0.3)?9:11;
       else col=SKYCOL[y*4+xd];
@@ -3943,7 +4008,7 @@ function render(){
       /* perpendicular distance, same metric billboards use: ray
          distance at the edges let sprites show through hills */
       var perp=dist*cosOff;
-      var yTop=Math.round(HORIZON-(topH-camY)*FOCAL/perp);
+      var yTop=Math.round(HOR-(topH-camY)*FOCAL/perp);
       if(yTop<yBuf[x]){
         var ci2=colorMap[((wz|0)*MAP+(wx|0))];
         var fog=clamp((perp-55)/75,0,0.8);
@@ -3955,7 +4020,7 @@ function render(){
           var b=BAYER[(y&3)*4+(x&3)];
           if(isWater){var bb=BAYER[((y+waterPhase)&3)*4+(x&3)];
             if(ci2===2&&bb>0.96)c=15;else if(b>0.97)c=14;}
-          else if(b<fog)c=(y<HORIZON+14)?13:12;
+          else if(b<fog)c=(y<HOR+14)?13:12;
           else if(b<darkAmt)c=DARK[c];
           else if(b<nearDetail)c=(c===9?10:DARK[c]);
           var idx=y*W+x;
@@ -4130,7 +4195,7 @@ function render(){
     var fwd=bbD[j],right=ddx*rx+ddz*rz;
     var sx=W/2+right/fwd*FOCAL;
     var dh=bbH[j]/fwd*FOCAL,dw=bbW[j]/fwd*FOCAL;
-    var baseScreenY=HORIZON-(bbY[j]-camY)*FOCAL/fwd;
+    var baseScreenY=HOR-(bbY[j]-camY)*FOCAL/fwd;
     if(bbType[j]===22){
       /* shard lightning: recompute burst state for this frame */
       var bolt2=shardBolt(crystals[bbId[j]-900],G.time,
@@ -4185,7 +4250,7 @@ function render(){
     if(pf<0.5||pf>120)continue;
     var pr=pdx*rx+pdz*rz;
     var psx=Math.round(W/2+pr/pf*FOCAL);
-    var psy=Math.round(HORIZON-(p.y-camY)*FOCAL/pf);
+    var psy=Math.round(HOR-(p.y-camY)*FOCAL/pf);
     var sz=pf<14?2:1;
     for(var py2=psy;py2<psy+sz;py2++)for(var px2=psx;px2<psx+sz;px2++){
       if(px2<0||px2>=W||py2<0||py2>=H)continue;
@@ -4557,6 +4622,7 @@ function plateLabel(p){
 }
 function touchPlates(){
   var out=[];
+  if(PAD.active)return out;
   for(var i=0;i<PLATES.length;i++){
     var p=PLATES[i];
     if(!touchUI)continue;
@@ -4589,7 +4655,7 @@ function drawPlate(p,box){
   drawText(tx,ty,label,sc,dimmed?13:(pressed?15:14),'c');
 }
 function drawStick(){
-  if(!touchUI||!stickVis.show)return;
+  if(!touchUI||PAD.active||!stickVis.show)return;
   var sx=W/Math.max(1,VIEW_W),sy=H/Math.max(1,VIEW_H);
   var cx=stickVis.x*sx,cy=stickVis.y*sy;
   var r=52*sx;
@@ -4615,7 +4681,7 @@ function drawStick(){
   }
 }
 function drawTouchPlates(){
-  if(G.mode!=='playing')return; /* menu/end plates stay clear */
+  if(G.mode!=='playing'||PAD.active)return; /* menu/end plates stay clear */
   drawStick();
   for(var i=0;i<PLATES.length;i++){
     var p=PLATES[i];
@@ -4690,6 +4756,7 @@ function drawViewmodelAndHud(){
   drawText(L.killsX,L.killsY,'KILLS '+G.kills,L.ks,3);
   drawText(L.foesX,L.foesY,'FOES '+aliveEnemies(),L.ks,1);
   drawText(L.timerX,L.timerY,fmtTime(G.timer),s,3,'r');
+  if(PAD.active)drawText(L.timerX,L.timerY+8*s,'PAD',1,15,'r');
   /* ammo top right, clear of touch buttons */
   var ammoTxt=G.reloadT>0?'RELOAD':(curW===0?
     (G.ammo+'/'+ammoPool.bullets):(curW===7?'--':
@@ -4806,7 +4873,7 @@ function drawMenu(){
    Storage key bumped to v2 so the old all-off stored choice from
    the default-off era does not override the new defaults. */
 var SET={post:true,living:true,portal:true,fog:true,blood:true,
-  film:true,dashfx:true,music:true};
+  film:true,dashfx:true,music:true,padSens:1,padDead:0.18};
 var SETTINGS_KEY='crystalValeShaders4';
 var settingsOpen=false,shaderClock=0;
 var gl=null,glProg=null,glTex=null,glDepthTex=null,glUni={},glState='off',glShown=false;
@@ -4817,7 +4884,10 @@ var setEls={post:document.getElementById('setPost'),
   blood:document.getElementById('setBlood'),
   film:document.getElementById('setFilm'),
   dashfx:document.getElementById('setDashFx'),
-  music:document.getElementById('setMusic')};
+  music:document.getElementById('setMusic'),
+  padSens:document.getElementById('setPadSens'),
+  padDead:document.getElementById('setPadDead')};
+var padNoteEl=document.getElementById('padNote');
 var panelEl=document.getElementById('settingsPanel');
 var noteEl=document.getElementById('shaderNote');
 var closeEl=document.getElementById('settingsClose');
@@ -4840,6 +4910,10 @@ function loadSettings(){
       SET.film=parsed.film!==false;
       SET.dashfx=parsed.dashfx!==false;
       SET.music=parsed.music!==false;
+      if(typeof parsed.padSens==='number')
+        SET.padSens=clamp(parsed.padSens,0.4,2);
+      if(typeof parsed.padDead==='number')
+        SET.padDead=clamp(parsed.padDead,0.05,0.4);
     }
   }catch(e){}
 }
@@ -4855,6 +4929,11 @@ function syncSettingsUI(){
     if(setEls[k]){setEls[k].checked=SET[k];
       setEls[k].disabled=unavailable&&k!=='music';}
   });
+  if(setEls.padSens)setEls.padSens.value=SET.padSens;
+  if(setEls.padDead)setEls.padDead.value=SET.padDead;
+  if(padNoteEl)padNoteEl.textContent=(typeof PAD!=='undefined'&&PAD.connected)?
+    ('Connected: '+PAD.id.slice(0,42)):
+    'No controller yet. Pair one, then press a button.';
   if(noteEl)noteEl.style.display=unavailable?'block':'none';
   if(panelEl&&panelEl.classList){
     if(settingsOpen)panelEl.classList.add('open');
@@ -4863,7 +4942,9 @@ function syncSettingsUI(){
 }
 function setSetting(key,val){
   if(!(key in SET))return false;
-  SET[key]=!!val;
+  if(key==='padSens')SET[key]=clamp(+val||1,0.4,2);
+  else if(key==='padDead')SET[key]=clamp(+val||0.18,0.05,0.4);
+  else SET[key]=!!val;
   saveSettings();
   sfx('ui');
   if(key!=='music'&&anyShaderOn())initGL();
@@ -5153,7 +5234,7 @@ function drawGL(){
   gl.uniform1f(glUni.uShock,G.shock);
   gl.uniform1f(glUni.uFlash,G.flash);
   gl.uniform1f(glUni.uYaw,G.mode==='menu'?G.menuYaw:player.yaw);
-  gl.uniform1f(glUni.uHorizon,1-HORIZON/H);
+  gl.uniform1f(glUni.uHorizon,1-horizonY()/H);
   gl.uniform1f(glUni.uMode,G.mode==='menu'?0:
     (G.mode==='playing'?1:(G.mode==='won'?2:3)));
   gl.drawArrays(gl.TRIANGLES,0,3);
@@ -5176,6 +5257,11 @@ function presentFrame(){
     setSetting(key,!!setEls[key].checked);
   });
 });
+['padSens','padDead'].forEach(function(key){
+  if(setEls[key])setEls[key].addEventListener('input',function(){
+    setSetting(key,+setEls[key].value);
+  });
+});
 if(closeEl){
   closeEl.addEventListener('click',function(ev){
     ev.preventDefault();ev.stopPropagation();closeSettings();
@@ -5194,8 +5280,100 @@ loadSettings();
 syncSettingsUI();
 if(anyShaderOn())initGL();
 
+/* ---------- controller (Gamepad API) ----------
+   Standard mapping: left stick move, right stick look,
+   RT fire, LT dash, A jump, B dash, X reload, Y weapon cycle,
+   LB/RB weapon prev/next, dpad weapon select, Start settings,
+   Back new valley. Menu: A or Start begins. Works over
+   Bluetooth on phone Safari and desktop. */
+var PAD={active:false,connected:false,id:'',prev:[],moveX:0,moveY:0,
+  jump:false,dash:false,fire:false};
+function padDead(v,dz){
+  dz=(dz===undefined?SET.padDead:dz);
+  var a=Math.abs(v);
+  if(a<=dz)return 0;
+  return Math.sign(v)*Math.pow((a-dz)/(1-dz),1.6);
+}
+function padSetActive(v){
+  PAD.active=!!v;
+  if(document.body&&document.body.classList){
+    if(v)document.body.classList.add('pad');
+    else document.body.classList.remove('pad');
+  }
+}
+function pollGamepad(dt,fake){
+  var gp=fake||null;
+  if(!gp&&typeof navigator!=='undefined'&&navigator.getGamepads){
+    var pads=navigator.getGamepads();
+    for(var i=0;pads&&i<pads.length;i++)
+      if(pads[i]&&pads[i].connected){gp=pads[i];break;}
+  }
+  if(!gp){
+    if(PAD.connected){PAD.connected=false;padSetActive(false);
+      PAD.moveX=PAD.moveY=0;PAD.jump=PAD.dash=PAD.fire=false;
+      showToast('CONTROLLER OFF');}
+    return false;
+  }
+  if(!PAD.connected||PAD.id!==gp.id){
+    PAD.connected=true;PAD.id=gp.id||'controller';PAD.prev=[];
+    showToast('CONTROLLER ON');syncSettingsUI();
+  }
+  var ax=gp.axes||[],bt=gp.buttons||[];
+  function btn(n){var b=bt[n];return !!(b&&(b.pressed||b.value>0.35));}
+  function edge(n){var now=btn(n),was=!!PAD.prev[n];PAD.prev[n]=now;
+    return now&&!was;}
+  var mx=padDead(ax[0]||0),my=padDead(ax[1]||0);
+  var lx=padDead(ax[2]||0),ly=padDead(ax[3]||0);
+  var anyBtn=false;
+  for(var bi=0;bi<bt.length;bi++)if(btn(bi))anyBtn=true;
+  if(mx||my||lx||ly||anyBtn)padSetActive(true);
+  PAD.moveX=mx;PAD.moveY=my;
+  var eA=edge(0),eB=edge(1),eX=edge(2),eY=edge(3),eLB=edge(4),
+    eRB=edge(5),eLT=edge(6),eRT=edge(7),eBack=edge(8),eStart=edge(9),
+    eUp=edge(12),eDown=edge(13),eLeft=edge(14),eRight=edge(15);
+  PAD.jump=btn(0);PAD.dash=btn(1)||btn(6);
+  var rt=btn(7);
+  if(settingsOpen){
+    if(eStart||eB)closeSettings();
+    PAD.fire=false;PAD.jump=false;PAD.dash=false;
+    PAD.moveX=PAD.moveY=0;return true;
+  }
+  if(G.mode!=='playing'){
+    if(eA||eStart){initAudio();startGame();}
+    else if(eBack)newValley();
+    else if(eY||eX)openSettings();
+    PAD.fire=false;PAD.jump=false;PAD.dash=false;
+    PAD.moveX=PAD.moveY=0;return true;
+  }
+  if(lx||ly)applyLook(lx*dt*2.6*SET.padSens,ly*dt*2.6*SET.padSens,1,0.75);
+  if(eRT){firing=true;fire();}
+  if(rt)firing=true;
+  else if(PAD.fire)firing=false;
+  PAD.fire=rt;
+  if(eX)startReload();
+  if(eY||eRB||eRight)cycleWeapon(1);
+  if(eLB||eLeft)cycleWeapon(-1);
+  if(eUp)cycleWeapon(1);
+  if(eDown)cycleWeapon(-1);
+  if(eStart)openSettings();
+  if(eBack)newValley();
+  return true;
+}
+if(typeof window!=='undefined'&&window.addEventListener){
+  window.addEventListener('gamepadconnected',function(ev){
+    PAD.connected=true;PAD.id=(ev.gamepad&&ev.gamepad.id)||'controller';
+    showToast('CONTROLLER ON');syncSettingsUI();
+  });
+  window.addEventListener('gamepaddisconnected',function(){
+    PAD.connected=false;padSetActive(false);firing=false;
+    PAD.moveX=PAD.moveY=0;PAD.jump=PAD.dash=PAD.fire=false;
+    showToast('CONTROLLER OFF');syncSettingsUI();
+  });
+}
+
 /* ---------- input ---------- */
-function isTouchUI(){touchUI=true;document.body.classList.add('touch');}
+function isTouchUI(){touchUI=true;document.body.classList.add('touch');
+  if(typeof PAD!=='undefined'&&PAD.active)padSetActive(false);}
 if('ontouchstart'in window)isTouchUI();
 window.addEventListener('keydown',function(ev){
   var k=ev.key.toLowerCase();
@@ -5242,14 +5420,14 @@ window.addEventListener('wheel',function(ev){
 window.addEventListener('mousemove',function(ev){
   if(G.mode!=='playing')return;
   if(document.pointerLockElement===canvas){
-    player.yawRaw+=ev.movementX*0.0021;
+    applyLook(ev.movementX,ev.movementY,0.0021);
   }else if(ev.buttons&2){
-    player.yawRaw+=ev.movementX*0.004;
+    applyLook(ev.movementX,ev.movementY,0.004);
   }
 });
 canvas.addEventListener('contextmenu',function(ev){ev.preventDefault();});
 /* touch: left stick, right drag look */
-var stickId=null,lookId=null,stickOx=0,stickOy=0,lookLx=0;
+var stickId=null,lookId=null,stickOx=0,stickOy=0,lookLx=0,lookLy=0;
 var stickEl=document.getElementById('stick');
 var nubEl=document.getElementById('nub');
 function setStickVisual(x,y,dx,dy,show){
@@ -5274,7 +5452,7 @@ canvas.addEventListener('touchstart',function(ev){
       stickVec.active=true;stickVec.x=0;stickVec.y=0;
       setStickVisual(stickOx,stickOy,0,0,true);
     }else if(lookId===null){
-      lookId=t.identifier;lookLx=t.clientX;
+      lookId=t.identifier;lookLx=t.clientX;lookLy=t.clientY;
     }
   }
 },{passive:false});
@@ -5287,8 +5465,8 @@ canvas.addEventListener('touchmove',function(ev){
       stickVec.x=dx/42;stickVec.y=dy/42;
       setStickVisual(stickOx,stickOy,dx*0.7,dy*0.7,true);
     }else if(t.identifier===lookId){
-      player.yawRaw+=(t.clientX-lookLx)*0.006;
-      lookLx=t.clientX;
+      applyLook(t.clientX-lookLx,t.clientY-lookLy,0.006);
+      lookLx=t.clientX;lookLy=t.clientY;
     }
   }
 },{passive:false});
@@ -5373,6 +5551,7 @@ function frame(ts){
   var dt=lastT?Math.min(0.05,(ts-lastT)/1000):0.016;
   lastT=ts;
   shaderClock+=dt;
+  pollGamepad(dt);
   if(!G.paused)update(dt);
   render();
   requestAnimationFrame(frame);
@@ -5452,19 +5631,24 @@ window.CrystalVale={
     horizon:HORIZON,canvasW:canvas.width,canvasH:canvas.height};},
   layout:function(){return {hud:HUDL,menu:MENUL,gun:gunBox()};},
   touchPlates:touchPlates,settingsHit:settingsHit,newValleyHit:newValleyHit,
+  pad:PAD,pollGamepad:pollGamepad,padDead:padDead,applyLook:applyLook,
+  pitchMax:PITCH_MAX,horizonY:horizonY,pshotTarget:pshotTarget,
+  spawnPshot:spawnPshot,
   announce:announce,voiceKeyFor:voiceKeyFor,sfxClips:Object.keys(SFX_CLIPS),placeholderClips:Object.keys(PLACEHOLDER_CLIPS),
   voiceClips:function(){return Object.keys(VOICE_CLIPS);},
   voiceState:function(){return {count:AU.voiceCount||0,
     last:AU.lastVoice||null,pending:voicePending,
     busy:AC?AC.currentTime<voiceBusyUntil:false};},
-  setTouchUI:function(v){touchUI=!!v;},
+  setTouchUI:function(v){touchUI=!!v;if(v&&PAD.active)padSetActive(false);},
   setBtnOn:function(id,v){btnOn[id]=!!v;},
   setStickVisual:setStickVisual,
   setYaw:function(y){player.yawRaw=y;player.yaw=snappedYaw();},
   teleport:function(x,z){player.x=x;player.z=z;},
   settings:function(){return {post:SET.post,living:SET.living,
     portal:SET.portal,fog:SET.fog,blood:SET.blood,film:SET.film,
-    dashfx:SET.dashfx,music:SET.music,open:settingsOpen,paused:G.paused,
+    dashfx:SET.dashfx,music:SET.music,padSens:SET.padSens,
+    padDead:SET.padDead,padConnected:PAD.connected,padActive:PAD.active,
+    open:settingsOpen,paused:G.paused,
     glState:glState,active:shadersActive()};},
   setSetting:setSetting,openSettings:openSettings,
   closeSettings:closeSettings,
@@ -5482,6 +5666,9 @@ window.CrystalVale={
       stemsReady:AU.stemsReady,stemLoop:STEM_LOOP,
       stemLevels:stemLevels(),stemNames:Object.keys(STEMS),
       masterGain:AU.master?AU.master.gain.value:0,
+      sfxGain:AU.sfxBus?AU.sfxBus.gain.value:0,
+      compRatio:AU.comp?AU.comp.ratio.value:0,
+      compThreshold:AU.comp?AU.comp.threshold.value:0,
       sfxCount:Object.assign({},AU.sfxCount)};},
     setMuted:function(v){G.muted=!!v;applyMute();},
     setHeat:function(v){AU.heat=v;},
